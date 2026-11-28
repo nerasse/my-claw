@@ -1729,6 +1729,10 @@ export interface MyClawAppHistoryPage {
    * none of its own, so the count of entries it received says nothing about how far back it now is.
    */
   nextBefore: number;
+  /** Set when the request carried a beforeId: whether that id was resolved inside the scan
+   *  window. False means the page was computed from the count cursor, which can be stale on a
+   *  session that grew since the count was minted. The answer frame omits beforeId then. */
+  beforeIdHonoured?: boolean;
 }
 
 export interface MyClawAppSessionSummary {

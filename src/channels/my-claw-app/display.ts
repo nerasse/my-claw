@@ -175,7 +175,7 @@ export function pageBeforeRecords(
   fallbackBefore: number,
   match: (position: number) => number | undefined,
   lookback = MAX_TURN_LOOKBACK,
-): { from: number; to: number; hasMore: boolean; nextBefore: number } {
+): { from: number; to: number; hasMore: boolean; nextBefore: number; honoured: boolean } {
   const total = path.length;
   let end = -1;
   for (let i = total - 1; i >= 0 && i >= total - MAX_CURSOR_SCAN; i -= 1) {
@@ -187,12 +187,15 @@ export function pageBeforeRecords(
       break;
     }
   }
-  if (end < 0) return pageOfRecords(path, limit, fallbackBefore, lookback);
+  // The id was not resolved inside the scan window: the count cursor stands in, and on a session
+  // that grew since the count was minted that page can overlap what the client already holds.
+  // `honoured: false` lets the caller say so on the wire instead of echoing the id back.
+  if (end < 0) return { ...pageOfRecords(path, limit, fallbackBefore, lookback), honoured: false };
   const rawStart = Math.max(end - Math.max(limit, 0), 0);
   const floor = Math.max(rawStart - Math.max(lookback, 0), 0);
   let start = rawStart;
   while (start > floor && path[start]!.type !== "user") start -= 1;
-  return { from: start, to: end, hasMore: start > 0, nextBefore: total - start };
+  return { from: start, to: end, hasMore: start > 0, nextBefore: total - start, honoured: true };
 }
 
 /** How far back a cursor that names a call id or a send id is looked for. */

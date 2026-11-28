@@ -316,6 +316,13 @@ describe("MyClawAppSessionStoreImpl.history", () => {
     // tell that apart from the top of the conversation and would stop paging for good.
     const unknown = await store.history(DEVICE, THREAD, 2, 1, "gone-forever");
     assert.ok(unknown.entries.length > 0, "an unresolvable id must not kill paging");
+    // ... and the answer says the id was not honoured, so the client refuses the page instead
+    // of prepending one the stale count may have made overlap what it holds.
+    assert.equal(unknown.beforeIdHonoured, false);
+    const known = await store.history(DEVICE, THREAD, 5, 0, "t-call-1");
+    assert.equal(known.beforeIdHonoured, true);
+    const byCount = await store.history(DEVICE, THREAD, 5, 2);
+    assert.equal(byCount.beforeIdHonoured, undefined);
   });
 
   /**

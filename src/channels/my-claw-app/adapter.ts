@@ -3997,9 +3997,11 @@ export class MyClawAppAdapter implements ChannelAdapter {
         // Echoed so the app can tell an older page, which it prepends, from the newest one,
         // which replaces the thread. The two arrive on the same frame type.
         ...(frame.before ? { before: frame.before } : {}),
-        // Same for the id cursor: the client only trusts a page its cursor was honoured for,
-        // and an unknown cursor (compaction, a branch) returns an empty page to stop it.
-        ...(frame.beforeId ? { beforeId: frame.beforeId } : {}),
+        // Same for the id cursor, echoed only when the server resolved it. A page that fell
+        // back to the count cursor (id outside the scan window, or a compaction/branch) says so
+        // by the absence of beforeId, and the client refuses it rather than prepend a page that
+        // overlaps what it already holds.
+        ...(frame.beforeId && page.beforeIdHonoured ? { beforeId: frame.beforeId } : {}),
         // Always sent, both ways: the app makes this page authoritative over its own run flag, so
         // an omitted false would leave a stale one standing after a run ended during a disconnect.
         ...(this.runActive ? { activeRun: this.runOnThread(ws.data.owner, threadId) } : {}),

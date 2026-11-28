@@ -844,7 +844,7 @@ export class MyClawAppSessionStoreImpl implements MyClawAppSessionStore {
     // matcher below reads the records of the one type that could hold it).
     const page = beforeId
       ? pageBeforeRecords(path, beforeId, limit, before, await this.cursorMatcher(log, path, beforeId))
-      : pageOfRecords(path, limit, before);
+      : { ...pageOfRecords(path, limit, before), honoured: false as const };
     // Commands go back to the place they were typed in before anything reads the window: the page
     // is what the owner sees, and a command journalled after its own effect would otherwise close
     // it -- `placeAnchoredCommands`.
@@ -863,7 +863,14 @@ export class MyClawAppSessionStoreImpl implements MyClawAppSessionStore {
     const plan = fold ? runFoldPlan(window, runs) : undefined;
     const spawn = await this.spawnViewFor(log, window);
     const entries = displayOf(window, resolvers, TOOL_OUTPUT_LIMIT, spawn, files, runs, plan, lazyReasoning);
-    return { entries, hasMore: page.hasMore, nextBefore: page.nextBefore, ...(draft ? { draft } : {}), ...(staged.length ? { files: staged } : {}) };
+    return {
+      entries,
+      hasMore: page.hasMore,
+      nextBefore: page.nextBefore,
+      ...(beforeId !== undefined ? { beforeIdHonoured: page.honoured } : {}),
+      ...(draft ? { draft } : {}),
+      ...(staged.length ? { files: staged } : {}),
+    };
   }
 
   /**
