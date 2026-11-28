@@ -35,6 +35,33 @@ check → test → build-tar.sh → upload to Package Registry → create Forgej
 
 Idempotent: `DELETE` existing file before `PUT` (409 guard). `DELETE` existing release before `POST`.
 
+## Public GitHub mirror
+
+`github.com/nerasse/my-claw` is what the installer and the auto-updater read, and it carries
+material this origin does not: the mkdocs site, the screenshots, `README.fr.md`, `mkdocs.yml` and
+the public workflows. Its history is a separate lineage (the same commits replayed under other
+hashes), so a plain `git push` is refused and a force push would rewrite it. A release is
+published by replaying, on the public head, the local commits it lacks:
+
+```bash
+git remote add github https://github.com/nerasse/my-claw.git   # once
+git fetch github main
+git worktree add /tmp/public github/main
+# the local commit whose content matches the public head: the version it last published
+git format-patch --stdout <that-commit>..main | git -C /tmp/public am
+git -C /tmp/public diff --stat main origin/main   # only docs, README and .github may differ
+git -C /tmp/public push github HEAD:main
+git -C /tmp/public tag -a "vX.Y.Z" -m "my-claw X.Y.Z"
+git -C /tmp/public push github "vX.Y.Z"
+```
+
+`release.yml` on GitHub then runs the same check, test and `packaging/build-tar.sh`, and publishes
+the tarball with the node client binaries. Once per release, compare the two artifacts: the file
+list and the extracted content of the GitHub tarball must be identical to the Forgejo one.
+
+The app follows the same replay on `nerasse/my-claw-app`. Its publish job sits behind the
+`release` environment, so the run waits for an approval before the APK is signed and uploaded.
+
 ## Package Registry
 
 | Operation | Endpoint | Auth |
