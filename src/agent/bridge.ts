@@ -851,6 +851,11 @@ export class AgentBridge implements AgentBackend {
     // order), and the models it already tried.
     const providerWaits = providerRetryDelays(this.config.llm);
     const attemptedModels = new Set<string>([llmConfig.model]);
+    // Images a turn carried that the running model cannot read. The count drives one move to the
+    // vision fallback, and one note when there is nowhere to move to.
+    let pendingVisionImages = 0;
+    let visionMoveTried = false;
+    let visionNoticeShown = false;
     // Providers this run has called, in order, kept across every iteration: a fallback adopted on
     // one turn is the model that starts the next one, and a wait must still see the whole walk.
     const triedProviders: string[] = [];
@@ -1201,6 +1206,82 @@ export class AgentBridge implements AgentBackend {
         if (llmConfig.vision) await this.attachImages(chatMessages, contextEntries(context, leafOf()));
       };
 
+      /**
+       * Move the run onto its vision fallback because a turn carried images the running model
+       * cannot read.
+       *
+       * The fallback is the owner's (`llm.visionFallback`, a model or a tag), resolved by the same
+       * rules as the run's own model, with `hasImages` set this time. Nothing is invented: no pin,
+       * no target, or a target that is not declared vision-capable keeps the run where it is, and
+       * the caller falls back to a text-only turn.
+       *
+       * Called once per run. The prompt is rebuilt so the images that were left out of it are
+       * attached to the model that can read them, the way a provider fallback replays the
+       * conversation on the model that answers.
+       */
+      const moveToVisionModel = async (): Promise<boolean> => {
+        if (visionMoveTried) return false;
+        visionMoveTried = true;
+        // A pin is the owner saying "this model, whatever it takes" (docs/siphon.md), and a
+        // conversation that forbade fallbacks said the same thing the other way.
+        if (forbidFallback || pinModelOf(session)) return false;
+        let target: RunModel | undefined;
+        try {
+          target = resolveRunModel(
+            this.config,
+            {
+              agent: agentToolType,
+              ...(modelId ? { forcedModel: modelId } : {}),
+              ...(session.modelOverride ? { sessionModel: session.modelOverride } : {}),
+              ...(session.effortOverride ? { sessionEffort: session.effortOverride } : {}),
+              ...(session.scopeEffort ? { sessionScopeEffort: session.scopeEffort } : {}),
+              hasImages: true,
+            },
+            availabilityWorld(),
+          );
+        } catch {
+          return false;
+        }
+        if (!target || target.model === llmConfig.model || target.vision !== true) return false;
+
+        const previous = llmConfig.model;
+        llmConfig = { ...target, cacheKey: target.cacheKey ?? session.id };
+        attemptedModels.add(llmConfig.model);
+        await rebuildPrompt();
+        runNode?.setModel(llmConfig.model, llmConfig.effort);
+        session.lastFixedTokens = estimateTokens(JSON.stringify(openaiTools)) + estimateTokens(systemPrompt);
+        hooks.emit("agent:model:changed", {
+          sessionId: session.id,
+          parentSessionId: attributionParent(session),
+          model: llmConfig.model,
+          previous,
+          reason: "capability",
+          ...(llmConfig.effort ? { effort: llmConfig.effort } : {}),
+        });
+        this.noteFallback(`[vision] ${previous} cannot read images → ${llmConfig.model}`, { session, message });
+        void log("info", "run moved to the vision fallback", {
+          sessionId: session.id,
+          from: previous,
+          to: llmConfig.model,
+          images: pendingVisionImages,
+          iteration,
+        });
+        return true;
+      };
+
+      // A turn that arrives with pictures on a model that cannot read them (a sub-agent's resolved
+      // config does not carry the vision fallback, docs/subagents.md): the same move, before the
+      // first call, so the prompt is rebuilt with them attached instead of losing them for the run.
+      if (llmConfig.vision === false && imageAttachmentsOf(message).length > 0) {
+        if (!(await moveToVisionModel())) {
+          const dropped = imageAttachmentsOf(message).length;
+          this.noteFallback(
+            `[vision] ${dropped} image${dropped === 1 ? "" : "s"} not attached: ${llmConfig.model} cannot read images, and no vision fallback is configured.`,
+            { session, message },
+          );
+        }
+      }
+
       let iteration = 0;
       // History length the mid-run gate is allowed to try again at, moved forward only by an attempt
       // that changed nothing: the summarizer needs new turns to have anything new to say.
@@ -1271,7 +1352,18 @@ export class AgentBridge implements AgentBackend {
         // after the switch above, so a turn injected now is drawn for the model about to answer it.
         for (const injected of runRegistry.drainInjections(session.id)) {
           budget.grant(injectionBonus);
-          await this.injectUserTurn(injected, chatMessages, session, Boolean(llmConfig.vision), recorder, entries, onTurnSwitch);
+          pendingVisionImages += await this.injectUserTurn(injected, chatMessages, session, Boolean(llmConfig.vision), recorder, entries, onTurnSwitch);
+        }
+        if (pendingVisionImages > 0 && llmConfig.vision === false) {
+          if (await moveToVisionModel()) {
+            pendingVisionImages = 0;
+          } else if (!visionNoticeShown) {
+            visionNoticeShown = true;
+            this.noteFallback(
+              `[vision] ${pendingVisionImages} image${pendingVisionImages === 1 ? "" : "s"} not attached: ${llmConfig.model} cannot read images, and no vision fallback is configured.`,
+              { session, message },
+            );
+          }
         }
         iteration++;
         // A node's manifest and the record's switches belong to the owner, who may change them
@@ -1651,7 +1743,7 @@ export class AgentBridge implements AgentBackend {
               chatMessages.push({ role: "assistant", content: transformedResponse });
               for (const m of injected) {
                 budget.grant(injectionBonus);
-                await this.injectUserTurn(m, chatMessages, session, Boolean(llmConfig.vision), recorder, entries, onTurnSwitch);
+                pendingVisionImages += await this.injectUserTurn(m, chatMessages, session, Boolean(llmConfig.vision), recorder, entries, onTurnSwitch);
               }
               continue;
             }
@@ -1937,10 +2029,13 @@ export class AgentBridge implements AgentBackend {
             role: "tool",
             tool_call_id: tc.id,
             content:
-              toolImages.length > 0
+              toolImages.length > 0 && llmConfig.vision !== false
                 ? await imageContentFrom(recorded.message, toolImages.map((a) => a.path))
-                : recorded.message,
+                : toolImages.length > 0
+                  ? `${recorded.message}\n\n[${toolImages.length} image${toolImages.length === 1 ? "" : "s"} not attached: ${llmConfig.model} cannot read images]`
+                  : recorded.message,
           });
+          if (toolImages.length > 0 && llmConfig.vision === false) pendingVisionImages += toolImages.length;
         }
         if (failed?.status === "rejected") throw failed.reason;
       }
@@ -2048,7 +2143,7 @@ export class AgentBridge implements AgentBackend {
     recorder: RunRecorder,
     entries: SessionLog,
     onTurnSwitch?: (message: UnifiedMessage) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<number> {
     if (onTurnSwitch) await onTurnSwitch(injected);
 
     // Written here, at the drain, and nowhere earlier: this is where the model reads the message,
@@ -2084,6 +2179,9 @@ export class AgentBridge implements AgentBackend {
     chatMessages.push({ role: "user", content: content.length > 0 ? content : transformedContent });
 
     void log("info", "mid-run injection", { sessionId: session.id, messageId: injected.id, textChars: injected.text.length });
+    // A picture the running model cannot read stays on the log (a later vision run reads it back),
+    // and the caller decides whether this run moves to the vision fallback for it.
+    return vision || images.length === 0 ? 0 : images.length;
   }
 
 

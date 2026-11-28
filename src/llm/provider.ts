@@ -723,7 +723,25 @@ function cacheKeyOf(config: ResolvedLlmConfig): string {
  */
 function optionsFor(config: ResolvedLlmConfig): RepairOptions {
   const dialect = cacheDialectOf(config.apiModel ?? config.model);
-  return repairOptionsFor(cacheKeyOf(config), dialect, config.promptCache !== false);
+  const options = repairOptionsFor(cacheKeyOf(config), dialect, config.promptCache !== false);
+  // A model the table says has no vision never gets an image part, whatever the caller built:
+  // the endpoint would refuse the whole request, and the run would lose its turn over a picture
+  // it cannot read. `undefined` still tries: only an explicit "no" is a statement.
+  return config.vision === false ? { ...options, stripImages: true } : options;
+}
+
+/** What an image part becomes when the model cannot take one. Never silent: the model reads it. */
+const IMAGE_WITHHELD = "[image not attached: this model cannot read image input]";
+
+function withoutImageParts(messages: ChatMessage[]): ChatMessage[] {
+  const strip = (content: string | ChatMessageContent[]): string | ChatMessageContent[] => {
+    if (typeof content === "string") return content;
+    if (!content.some((part) => part.type === "image_url")) return content;
+    return content.flatMap((part) => (part.type === "text" ? [part] : [{ type: "text" as const, text: IMAGE_WITHHELD }]));
+  };
+  return messages.map((msg) =>
+    msg.role === "user" || msg.role === "tool" ? { ...msg, content: strip(msg.content) } : msg,
+  );
 }
 
 function buildRequestBody(
@@ -734,7 +752,7 @@ function buildRequestBody(
   options: RepairOptions = optionsFor(config),
   vibeSession?: string,
 ): Record<string, unknown> {
-  const sent = liftToolImages(messages);
+  const sent = options.stripImages ? withoutImageParts(liftToolImages(messages)) : liftToolImages(messages);
   const body: Record<string, unknown> = {
     model: config.apiModel ?? config.model,
     // Always through `toWireMessage`, cache or no cache. Handing the raw `ChatMessage[]` to

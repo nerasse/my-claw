@@ -39,6 +39,11 @@ export type RepairOptions = {
   /** Top-level fields this endpoint has refused by name. */
   dropParameters: string[];
   /**
+   * The request must carry no image part: the model has none, or said so. The parts are replaced
+   * by a one-line placeholder so the text around them keeps its meaning.
+   */
+  stripImages: boolean;
+  /**
    * The output this call may ask for, when the account can pay for no more: OpenRouter answers 402
    * "You requested up to X tokens, but can only afford N". Never learned: a balance moves.
    */
@@ -123,6 +128,20 @@ export const REPAIRS: readonly Repair[] = [
     },
   },
   {
+    // The model cannot read a picture. No parameter makes it able to, so the request itself
+    // changes: the conversation keeps its text and each image becomes a line saying it was not
+    // shown. Learned per endpoint and model, so the 400 is paid once, not per call.
+    id: "drop-images",
+    match: (status, detail) =>
+      (status === 400 || status === 422) &&
+      /image input|image_url|(?:does not|doesn't) support (?:image|vision)|images? (?:are|is) not (?:enabled|supported|allowed)|vision is not (?:enabled|supported)/i.test(detail),
+    apply: options => {
+      if (options.stripImages) return false;
+      options.stripImages = true;
+      return true;
+    },
+  },
+  {
     id: "replay-reasoning",
     match: (status, detail) =>
       status === 400 && /reasoning_content/i.test(detail) && /pass(?:ed)?\s*back|required|must be/i.test(detail),
@@ -143,6 +162,7 @@ export function repairFor(status: number, detail: string): Repair | undefined {
 type Learned = {
   noCacheHints: boolean;
   forceReasoning: boolean;
+  noImages: boolean;
   dropParameters: string[];
 };
 
@@ -159,6 +179,7 @@ export function repairOptionsFor(
     cacheBreakpoints: cacheAllowed && dialect === "anthropic" && !known?.noCacheHints,
     cacheKey: cacheAllowed && dialect === "openai" && !known?.noCacheHints,
     forceReasoning: known?.forceReasoning === true,
+    stripImages: known?.noImages === true,
     dropParameters: [...(known?.dropParameters ?? [])],
   };
 }
@@ -169,7 +190,7 @@ export function repairOptionsFor(
  * replaying the same request would only buy the same 400.
  */
 export function rememberRepair(endpointKey: string, repair: Repair, detail: string): void {
-  const known = learned.get(endpointKey) ?? { noCacheHints: false, forceReasoning: false, dropParameters: [] };
+  const known = learned.get(endpointKey) ?? { noCacheHints: false, forceReasoning: false, noImages: false, dropParameters: [] };
   if (repair.id === "drop-refused-parameter") {
     const name = namedParameter(detail);
     if (name && CACHE_PARAMETERS.has(name)) known.noCacheHints = true;
@@ -178,6 +199,8 @@ export function rememberRepair(endpointKey: string, repair: Repair, detail: stri
     known.noCacheHints = true;
   } else if (repair.id === "replay-reasoning") {
     known.forceReasoning = true;
+  } else if (repair.id === "drop-images") {
+    known.noImages = true;
   }
   learned.set(endpointKey, known);
 }

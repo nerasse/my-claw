@@ -44,6 +44,16 @@ Then, in order:
    target may be a tag reference; it is expanded to the model its first route candidate lands on,
    which is where the capability is read.
 
+   The same reroute happens **mid-run**, for an image the model meets after it started: a tool that
+   returns a picture (`read` of a PNG, a browser screenshot), or a message steered in while the run
+   is going. The run moves once, rebuilds its prompt so the picture is attached to the model that
+   can read it, and carries on with the work it has already done -- the same shape as a provider
+   fallback, for a capability instead of an outage. A pin (`docs/siphon.md`), a conversation that
+   forbade fallbacks, or no usable target keeps the run where it is: the image is recorded on the
+   log for a later vision run, the model reads a line saying it was not attached, and the run does
+   not die on it. Declared `vision: false` is the only thing that withholds an image before the
+   call; an undeclared model is tried, and its refusal is learned (`docs/llm-request-repair.md`).
+
 Three different things are called a fallback; they never mix:
 
 - `config.llm.visionFallback` -- image reroute, above.

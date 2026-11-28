@@ -160,7 +160,7 @@ describe("what is not in the table changes nothing", () => {
     // The dialect already sent no hints: replaying the identical request would buy the same 400.
     const repair = repairFor(400, CACHE_REFUSAL);
     expect(repair?.id).toBe("drop-refused-parameter");
-    const options = { cacheBreakpoints: false, cacheKey: false, forceReasoning: false, dropParameters: [] };
+    const options = { cacheBreakpoints: false, cacheKey: false, forceReasoning: false, stripImages: false, dropParameters: [] };
     expect(repair!.apply(options, CACHE_REFUSAL)).toBe(false);
   });
 });

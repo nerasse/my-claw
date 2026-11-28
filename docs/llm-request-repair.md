@@ -41,6 +41,7 @@ question; it holds no knowledge of its own.
 | `plain-content` | `content.str`, `should be a valid string`, `messages[N].content` | Turns the cache hints off entirely |
 | `replay-reasoning` | `reasoning_content` + `must be passed back` / `required` | Replays reasoning on turns produced by another model |
 | `afford-max-tokens` | HTTP 402 + `can only afford N` (OpenRouter) | Caps `max_tokens` to `N` for this call, set even when the request asked nothing (OpenRouter then reserves the model's whole output). Once per call, at least 2048 tokens, **never learned**: a balance moves. A second 402, or less than 2048, goes up as a spent quota and the route moves on |
+| `drop-images` | `image input`, `image_url`, `does not support image` / `vision`, `vision is not enabled` | Replaces every image part with a line saying it was not attached, and remembers it. What stays is the text around the picture, not the picture |
 
 Three properties keep it from becoming a burden:
 
@@ -53,9 +54,14 @@ Three properties keep it from becoming a burden:
   is what this process sends it from then on, so the 400 is paid once, not once per call.
 
 What a repair may move is one type, `RepairOptions`: whether the request carries cache
-breakpoints, whether it carries a `prompt_cache_key`, whether it replays reasoning, and which
-top-level fields to drop. A repair that changes none of them returns `false`, and the call is
-**not** replayed: a request that failed unchanged would fail unchanged again.
+breakpoints, whether it carries a `prompt_cache_key`, whether it replays reasoning, whether it
+carries image parts at all, and which top-level fields to drop. A repair that changes none of them
+returns `false`, and the call is **not** replayed: a request that failed unchanged would fail
+unchanged again.
+
+The image case has a second door, before the call: a model the resolver declared `vision: false`
+never gets an image part built for it, whatever the caller passed. The 400 above is for the models
+nobody declared -- it teaches the process, once per endpoint and model.
 
 ## The other half: the dialect decides the form
 
