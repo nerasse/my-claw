@@ -53,7 +53,7 @@ function config(): MyClawConfig {
 
 const SUMMARY = `1. What the owner asked 2. What was built ${"and the rest of it ".repeat(5)}`;
 
-function sessionWithLog(quotaRetry?: boolean, modelOverride = "tag:TwoAccounts"): Promise<LegacySessionData> {
+function sessionWithLog(quotaRetry?: boolean, modelOverride = "tag:TwoAccounts", pin?: string): Promise<LegacySessionData> {
   const now = new Date().toISOString();
   const data: LegacySessionData = {
     id: SESSION_ID,
@@ -63,6 +63,7 @@ function sessionWithLog(quotaRetry?: boolean, modelOverride = "tag:TwoAccounts")
     lastActiveAt: now,
     messages: [],
     modelOverride,
+    ...(pin ? { pinModel: pin } : {}),
     ...(quotaRetry ? { quotaRetry: { enabled: true } } : {}),
   };
   return (async () => {
@@ -170,6 +171,25 @@ test("with the quota switch on, a sibling off the route is never borrowed", asyn
     assert.equal(result.ok, false);
     assert.equal(result.retryableQuota, true);
     assert.deepEqual(models, ["alpha-1"], "the default beta-1 is not on the pick, so it is not asked");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("a Siphon pin on a tag walks the route before it waits", async () => {
+  // The pin is the same decision said once for the whole tree (docs/siphon.md), so the summarizer
+  // takes the same walk: the pin rules out a sibling, never the route it names.
+  const models: string[] = [];
+  const mock = mockFetch(async (_input, init) => {
+    const model = modelOf(init);
+    models.push(model);
+    if (model === "alpha-1") return spentPlan();
+    return sseFromCompletion({ choices: [{ message: { content: SUMMARY } }], usage: {} });
+  });
+  try {
+    const result = await compactSession(config(), await sessionWithLog(false, "tag:TwoAccounts", "tag:TwoAccounts"));
+    assert.equal(result.ok, true, result.reason);
+    assert.deepEqual(models, ["alpha-1", "beta-1"]);
   } finally {
     mock.restore();
   }
