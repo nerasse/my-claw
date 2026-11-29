@@ -5846,6 +5846,22 @@ describe("command frames", () => {
     }
   });
 
+  /**
+   * A background child outlives the run that spawned it, so the moment it is the only thing
+   * going is exactly the moment the auto-update gate must hold: a restart there killed work the
+   * owner had left to finish (2026-11-29).
+   */
+  test("GET /health holds for background work when no run is in flight", async () => {
+    adapter.onBackgroundWork(() => true);
+    try {
+      const res = await fetch(`http://127.0.0.1:${adapter.port}/health?device=${DEVICE_ID}&token=${TOKEN}`);
+      const body = (await res.json()) as { activeRun: boolean };
+      assert.equal(body.activeRun, true, "a background child or job keeps the gate closed");
+    } finally {
+      adapter.onBackgroundWork(() => false);
+    }
+  });
+
   test("GET /app-update answers the paired device with the latest release", async () => {
     process.env["MY_CLAW_RELEASE_URL"] = "https://dl.example.test/my-claw";
     process.env["MY_CLAW_RELEASE_KEY"] = "dlh_secret";

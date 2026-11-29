@@ -395,6 +395,20 @@ export class SubAgentRunner {
   }
 
   /**
+   * Whether any background child is working anywhere, whatever conversation started it.
+   *
+   * The one reader is the auto-update gate: a background child survives the run that spawned
+   * it, so the moment it is the only thing going is exactly the moment `/health` must not say
+   * the install is idle. A restart there killed work the owner had left to finish (2026-11-29).
+   */
+  anyBackgroundWork(): boolean {
+    for (const children of this.background.values()) {
+      if (children.size > 0) return true;
+    }
+    return false;
+  }
+
+  /**
    * Stops every background child a conversation launched.
    *
    * A background child does not hold the caller's abort signal -- it has to outlive the run that

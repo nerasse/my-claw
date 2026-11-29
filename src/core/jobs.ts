@@ -323,6 +323,18 @@ export class JobRegistry {
   }
 
   /**
+   * Whether a job is running anywhere, whatever session started it. The auto-update gate reads
+   * it: a backgrounded job outlives the run that spawned it, and a restart there killed work the
+   * owner had left to finish (2026-11-29).
+   */
+  anyRunning(): boolean {
+    for (const job of this.live.values()) {
+      if (job.running) return true;
+    }
+    return false;
+  }
+
+  /**
    * Ends a job and tells the conversation.
    *
    * The record and the notice are written before the entry that carries them, so a reader never

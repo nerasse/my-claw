@@ -2585,6 +2585,10 @@ async function main() {
     // The listing marks it apart so the owner can see a launch still in flight (docs/subagents.md).
     // A running job is the same fact: something of this conversation is still working.
     myClawApp.onSubagentsActive((sessionId) => subAgentRunner.backgroundCountOf(sessionId) + jobs.runningCount(sessionId));
+    // The auto-update gate's question is install-wide: background children and jobs outlive the
+    // runs that started them, so they are the work a restart would kill exactly when nothing else
+    // is going. The gate reads `/health`, not the registry (docs/auto-update.md).
+    myClawApp.onBackgroundWork(() => subAgentRunner.anyBackgroundWork() || jobs.anyRunning());
 
     // A job's end is pushed into the conversation that started it, never polled
     // (docs/jobs.md). Same door as a sub-agent's return: a text the model reads, and a card the

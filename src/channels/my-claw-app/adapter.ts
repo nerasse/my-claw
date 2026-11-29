@@ -434,6 +434,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
 
   /** Background children a conversation is waiting on. Injected like `runActive`. */
   private subagentsActive?: (sessionId: string) => number;
+  private backgroundWork?: () => boolean;
   private sweeper?: ReturnType<typeof setInterval>;
   /** The turn in flight, per thread, so a reload mid-run is not a hole -- docs/live-turn-replay.md. */
   private live = new LiveTurnJournal();
@@ -1232,6 +1233,11 @@ export class MyClawAppAdapter implements ChannelAdapter {
     this.subagentsActive = check;
   }
 
+  /** Whether background work is going anywhere; injected, like `onSubagentsActive`. */
+  onBackgroundWork(check: () => boolean): void {
+    this.backgroundWork = check;
+  }
+
   /** The `subagents` field for a single thread's frame: absent when nothing is running there. */
   private subagentsOf(owner: string, threadId: string): { subagents?: number } {
     if (!this.subagentsActive) return {};
@@ -1579,7 +1585,9 @@ export class MyClawAppAdapter implements ChannelAdapter {
 
     if (url.pathname === "/health") {
       if (!this.authenticate(req, url)) return new Response("Unauthorized", { status: 401 });
-      return Response.json({ activeRun: runRegistry.hasAny() });
+      // Background work outlives the run that started it: a child or a job still working with no
+      // controller alive is exactly the work an update restart would kill (owner, 2026-11-29).
+      return Response.json({ activeRun: runRegistry.hasAny() || (this.backgroundWork?.() ?? false) });
     }
 
     if (url.pathname === "/app-update") {

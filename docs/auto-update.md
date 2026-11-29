@@ -59,7 +59,10 @@ The swap window stops the services, so an update must never interrupt a live age
    crash loop that the rollback could not fix either (2026-11-08).
 4. Otherwise ask the running server over its app channel HTTP endpoint `GET /health`
    (device-authenticated, same credentials the phone uses): `{"activeRun": bool}`. The server
-   answers from the run registry — the source of truth for in-flight runs.
+   answers from the run registry **plus the background work**: sub-agents and jobs outlive the run
+   that spawned them, and a child still working with no controller alive is exactly what a
+   restart would kill. Before 2026-11-29 the gate saw only the registry, so an update landed
+   while a sub-agent was the only thing going and killed it (owner, 2026-11-29).
    - `activeRun: true` → skip, retry in 15 minutes.
    - Endpoint unreachable (channel disabled, no paired device) → skip and retry: never interrupt
      a run the gate cannot see.
