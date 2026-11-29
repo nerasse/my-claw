@@ -211,6 +211,28 @@ test("memory change is now hot-applied in place (recall knobs read live)", () =>
   assert.equal(current.memory?.recallMaxEntries, 99);
 });
 
+test("update.channel is hot-applied in place (the relay reads it live, not at boot)", () => {
+  // The switch comes from the Settings page while the server runs; without the section in
+  // HOT_OBJECT_SECTIONS the write landed in the file and the relay kept answering stable
+  // until a restart (2026-11-29: the owner switched, the phone was never offered the nightly).
+  const current = baseConfig();
+  const next = clone(current);
+  next.update = { channel: "nightly" };
+
+  const result = applyHotReload(current, next);
+
+  assert.ok(result.changed.includes("update"));
+  assert.ok(!result.rebootRequired.includes("update"));
+  assert.equal(current.update?.channel, "nightly");
+
+  // And taking it back out means stable again, the same answer a restart gives.
+  const third = clone(current);
+  delete third.update;
+  const undone = applyHotReload(current, third);
+  assert.ok(undone.changed.includes("update"));
+  assert.deepEqual(current.update, {});
+});
+
 test("no changes yields empty result", () => {
   const current = baseConfig();
   const next = clone(current);
