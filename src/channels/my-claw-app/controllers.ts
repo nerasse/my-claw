@@ -70,6 +70,18 @@ export interface MyClawAppVoiceController {
 }
 
 /**
+ * The install's update channel (docs/auto-update.md), injected for the same reason as the voice
+ * controller: the adapter must not reach into config.json or the config editor itself. The channel
+ * is machine-wide: the timer, the web bundle, the APK relay and the node binaries all read it.
+ */
+export interface MyClawAppUpdateChannelController {
+  /** What the install follows now, stable by default. */
+  get(): import("../../core/release-source.ts").UpdateChannel;
+  /** Persisted, not just applied: a switch flipped in the app must survive a restart. */
+  set(channel: import("../../core/release-source.ts").UpdateChannel): Promise<void>;
+}
+
+/**
  * The provider usage endpoints, injected because the adapter holds the channel's config and the
  * quota module needs the install's providers. The module caches and rate-limits on its own.
  */

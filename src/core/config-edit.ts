@@ -287,6 +287,26 @@ export function setUiPrefs(prefs: { expandTools?: boolean; expandReasoning?: boo
   });
 }
 
+/**
+ * The update channel is the one knob the whole install follows: the server's own updater, the web
+ * bundle, the APK the phone is offered and the node binaries all read it (docs/auto-update.md).
+ * Durable like the voice mode, applied live: the channel readers live-read the config.
+ */
+export function setUpdateChannel(channel: "stable" | "nightly"): Promise<ConfigEditResult> {
+  return oneEditAtATime(async () => {
+    const read = await readConfigFile();
+    if (!read.ok) return read;
+
+    const update = objectAt(read.data, "update");
+    update["channel"] = channel;
+
+    await snapshot(CONFIG_PATH, { origin: "pre-write", note: `avant canal ${channel}` });
+    await writeFileAtomically(CONFIG_PATH, `${JSON.stringify(read.data, null, INDENT)}\n`, { mode: read.mode });
+    await journal("edit", artifactId(CONFIG_PATH), { updateChannel: channel });
+    return { ok: true, previous: {} };
+  });
+}
+
 export function setAgentModel(
   /** Any agent name, not just a reserved role: config is the override layer for file agents too. */
   agent: string,

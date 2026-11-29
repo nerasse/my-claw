@@ -592,6 +592,11 @@ export interface MyClawAppVoiceModeGet {
   type: "voice.mode.get";
 }
 
+/** The update channel of the install, read from the Settings page -- docs/auto-update.md. */
+export interface MyClawAppUpdateChannelGet {
+  type: "update.channel.get";
+}
+
 /** Every optional service: where it runs and whether it answers -- docs/services.md. */
 export interface MyClawAppServicesGet {
   type: "services.get";
@@ -647,6 +652,11 @@ export interface MyClawAppServicesSet {
 export interface MyClawAppVoiceModeSet {
   type: "voice.mode.set";
   mode: "cloud" | "local" | "auto";
+}
+
+export interface MyClawAppUpdateChannelSet {
+  type: "update.channel.set";
+  channel: "stable" | "nightly";
 }
 
 export interface MyClawAppUiPrefsGet {
@@ -1345,7 +1355,9 @@ export type MyClawAppClientFrame =
   | MyClawAppSessionRename
   | MyClawAppSessionWorkspaceSet
   | MyClawAppVoiceModeGet
+  | MyClawAppUpdateChannelGet
   | MyClawAppVoiceModeSet
+  | MyClawAppUpdateChannelSet
   | MyClawAppServicesGet
   | MyClawAppServicesSet
   | MyClawAppServicesFree
@@ -2411,7 +2423,8 @@ export type MyClawAppErrorScope =
   | "notifications"
   | "tags"
   | "providers"
-  | "browser";
+  | "browser"
+  | "update";
 
 export interface MyClawAppError {
   type: "error";
@@ -2540,6 +2553,12 @@ export interface MyClawAppAccountsResult {
   added?: string;
   /** A ChatGPT sign-in that failed after its code was shown (denied, expired). */
   error?: string;
+}
+
+export interface MyClawAppUpdateChannelResult {
+  type: "update.channel.result";
+  /** What the install follows now; the answer to both the read and the write. */
+  channel: "stable" | "nightly";
 }
 
 export interface MyClawAppVoiceModeResult {
@@ -4851,6 +4870,7 @@ export type MyClawAppServerFrame =
   | MyClawAppChatHistory
   | MyClawAppSessionSyncResult
   | MyClawAppVoiceModeResult
+  | MyClawAppUpdateChannelResult
   | MyClawAppServicesResult
   | MyClawAppAccountsResult
   | MyClawAppUiPrefsResult

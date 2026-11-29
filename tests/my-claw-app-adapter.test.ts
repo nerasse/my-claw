@@ -2234,6 +2234,34 @@ describe("MyClawAppAdapter", () => {
     assert.equal(stored, "local");
   });
 
+  test("the update channel can be read and switched from the device", async () => {
+    let stored: "stable" | "nightly" = "stable";
+    adapter.onUpdateChannelController({
+      get: () => stored,
+      set: async (channel) => { stored = channel; },
+    });
+
+    client.ws.send(JSON.stringify({ type: "update.channel.get" }));
+    const initial = (await nextFrame(client)) as { type: string; channel: string };
+    assert.equal(initial.type, "update.channel.result");
+    assert.equal(initial.channel, "stable");
+
+    // A set answers with the resulting state and is broadcast, so every window stops guessing.
+    client.ws.send(JSON.stringify({ type: "update.channel.set", channel: "nightly" }));
+    const after = (await nextFrame(client)) as { type: string; channel: string };
+    assert.equal(after.type, "update.channel.result");
+    assert.equal(after.channel, "nightly");
+    assert.equal(stored, "nightly");
+  });
+
+  test("an update channel answer without a controller is a refusal, not a silence", async () => {
+    client.ws.send(JSON.stringify({ type: "update.channel.get" }));
+    const frame = (await nextFrame(client)) as { type: string; scope: string; message: string };
+    assert.equal(frame.type, "error");
+    assert.equal(frame.scope, "update");
+    assert.equal(frame.message, "update channel control unavailable");
+  });
+
   test("ui prefs can be read and switched from the device", async () => {
     let stored = { expandTools: false, expandReasoning: false };
     adapter.onUiPrefsController({

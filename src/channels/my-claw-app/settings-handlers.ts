@@ -19,6 +19,7 @@ import type {
   MyClawAppToolsController,
   MyClawAppUiPrefsController,
   MyClawAppVoiceController,
+  MyClawAppUpdateChannelController,
   MyClawAppServicesController,
   MyClawAppAccountsController,
   MyClawAppWorkspacesController,
@@ -82,6 +83,7 @@ import type {
  */
 export interface MyClawAppSettingsDeps {
   readonly voice?: MyClawAppVoiceController;
+  readonly updateChannel?: MyClawAppUpdateChannelController;
   readonly models?: MyClawAppModelController;
   readonly agents?: MyClawAppAgentsController;
   readonly tags?: MyClawAppTagsController;
@@ -150,6 +152,33 @@ export async function handleUpdateRun(
  * One handler for both frames: a set is only useful if it answers with the resulting state,
  * and the app renders that same state either way.
  */
+export async function handleUpdateChannel(
+  d: MyClawAppSettingsDeps,
+  ws: ServerWebSocket<MyClawAppSessionData>,
+  channel: "stable" | "nightly" | undefined,
+): Promise<void> {
+  if (!d.updateChannel) {
+    await d.refuse(ws, "update", "update channel control unavailable");
+    return;
+  }
+  try {
+    if (channel) {
+      if (channel !== "stable" && channel !== "nightly") {
+        await d.refuse(ws, "update", "invalid update channel", { channel });
+        return;
+      }
+      await d.updateChannel.set(channel);
+    }
+    // A set moves the whole install, and a get asks about it: the first is news for every window
+    // of the owner, the second only for the asker, same as the voice mode.
+    const state: MyClawAppServerFrame = { type: "update.channel.result", channel: d.updateChannel.get() };
+    if (channel) d.broadcastFrame(ws.data.owner, state);
+    else d.sendFrame(ws, state);
+  } catch (err) {
+    await d.refuse(ws, "update", "update.channel failed", { channel, error: String(err) });
+  }
+}
+
 export async function handleVoiceMode(
   d: MyClawAppSettingsDeps,
   ws: ServerWebSocket<MyClawAppSessionData>,

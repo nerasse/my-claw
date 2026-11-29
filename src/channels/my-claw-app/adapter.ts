@@ -206,6 +206,7 @@ import type {
   MyClawAppToolsController,
   MyClawAppUiPrefsController,
   MyClawAppVoiceController,
+  MyClawAppUpdateChannelController,
   MyClawAppServicesController,
   MyClawAppAccountsController,
   MyClawAppWorkspacesController,
@@ -267,6 +268,7 @@ import {
   handleUpdateRun,
   handleUiPrefs,
   handleVoiceMode,
+  handleUpdateChannel,
   handleServices,
   handleAccounts,
   handleWorkspacesAdd,
@@ -399,6 +401,8 @@ export class MyClawAppAdapter implements ChannelAdapter {
   private messageHandler?: (msg: UnifiedMessage) => Promise<void>;
   private diagnostics?: MyClawAppDiagnosticsProvider;
   private voice?: MyClawAppVoiceController;
+  /** The install's update channel, set from the Settings page; distinct from the relay's own live read. */
+  private updateChannelCtrl?: MyClawAppUpdateChannelController;
   private models?: MyClawAppModelController;
   private agents?: MyClawAppAgentsController;
   private tags?: MyClawAppTagsController;
@@ -992,6 +996,10 @@ export class MyClawAppAdapter implements ChannelAdapter {
 
   onVoiceController(controller: MyClawAppVoiceController): void {
     this.voice = controller;
+  }
+
+  onUpdateChannelController(controller: MyClawAppUpdateChannelController): void {
+    this.updateChannelCtrl = controller;
   }
 
   onQuotaController(controller: MyClawAppQuotaController): void {
@@ -1907,6 +1915,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
   private settingsDeps(): MyClawAppSettingsDeps {
     return {
       voice: this.voice,
+      updateChannel: this.updateChannelCtrl,
       models: this.models,
       agents: this.agents,
       tags: this.tags,
@@ -2042,6 +2051,12 @@ export class MyClawAppAdapter implements ChannelAdapter {
         break;
       case "voice.mode.set":
         this.detach(handleVoiceMode(this.settingsDeps(), ws, frame.mode), "handleVoiceMode");
+        break;
+      case "update.channel.get":
+        this.detach(handleUpdateChannel(this.settingsDeps(), ws, undefined), "handleUpdateChannel");
+        break;
+      case "update.channel.set":
+        this.detach(handleUpdateChannel(this.settingsDeps(), ws, frame.channel), "handleUpdateChannel");
         break;
       case "services.get":
         this.detach(handleServices(this.settingsDeps(), ws, undefined), "handleServices");

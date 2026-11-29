@@ -204,6 +204,7 @@ import {
   type LlmCaller,
 } from "./memory/index.ts";
 import {
+  setUpdateChannel,
   setVoiceSttMode,
   setService,
   oneEditAtATime,
@@ -1022,6 +1023,16 @@ async function main() {
 
     // Remote debugging surface: the app can pull a health snapshot and a filtered log tail,
     // both redacted here rather than in the adapter, which has no view of the global config.
+    // The update channel is a Settings-page flip, not a config edit: it goes through the same
+    // targeted write as every other persistent choice, and every reader that live-reads the
+    // config (the timer's next tick, the relay, the nodes) follows within its own window.
+    myClawApp.onUpdateChannelController({
+      get: () => updateChannelOf(config),
+      set: async (channel) => {
+        const result = await setUpdateChannel(channel);
+        if (!result.ok) throw new Error(result.error);
+      },
+    });
     myClawApp.onVoiceController({
       status: () => ({
         mode: config.voice?.stt?.mode ?? config.voice?.mode ?? "auto",
