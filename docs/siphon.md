@@ -77,6 +77,13 @@ A pick can be a tag with a route to walk, so it keeps its own step. Siphon pins 
 subject may be a tag: the route then travels with the pin exactly as it does with a pick, and a wall
 moves along it. What the pin rules out is a *sibling* -- any model the owner did not name.
 
+The pin is the model of the conversation's own maintenance too: a pinned thread is compacted by
+its pinned model (`summarizeForCompaction` resolves the pin as the run does), and the verbatim tail
+is sized on that model's window. Before 2026-11-29 the summarizer ignored the pin, so a pinned
+conversation summarized on its stale pick while every run answered on the pin -- the thread and
+its own summary disagreed about who was talking (owner, 2026-11-29). A pin that no longer resolves
+keeps the old behaviour there: the summarizer falls back to the pick rather than failing the pass.
+
 ## A pin that no longer resolves
 
 The pin is validated when it is set (`model.siphon.set` refuses an id the catalogue does not serve),

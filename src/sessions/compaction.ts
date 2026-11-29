@@ -5,7 +5,7 @@ import { resolveUtilityLlmConfig } from "../llm/utility-model.ts";
 import { providerFallbackTargets } from "../llm/provider-fallback.ts";
 import { isCapabilityRefusal, isProviderOutage, isQuotaSpent, isStreamCut } from "../llm/outage.ts";
 import { isQuotaFailure } from "../llm/quota/retry.ts";
-import { waitsForQuotaOf } from "./siphon.ts";
+import { pinModelOf, waitsForQuotaOf } from "./siphon.ts";
 import { llmCompleteStream } from "../llm/transport.ts";
 import { wallConfig } from "../llm/quota/wall.ts";
 import { tryResolveRunModel } from "../llm/run-model.ts";
@@ -538,7 +538,16 @@ export async function summarizeForCompaction(
 
   const runModel = tryResolveRunModel(
     config,
-    { agent: agentTypeOf(session), ...(session.modelOverride ? { sessionModel: session.modelOverride } : {}) },
+    {
+      agent: agentTypeOf(session),
+      // The chat's model is the summarizer's, and a Siphon pin is that model for the whole tree:
+      // the run resolves the pin as its forcedModel, so the pass that maintains the conversation
+      // does too. Without it a pinned conversation summarized on its stale pick while every run
+      // answered on the pin (owner, 2026-11-29). A pin that no longer resolves keeps the old
+      // behaviour: `tryResolveRunModel` answers nothing and the pick still names a model.
+      ...(pinModelOf(session) ? { forcedModel: pinModelOf(session) } : {}),
+      ...(session.modelOverride ? { sessionModel: session.modelOverride } : {}),
+    },
     availabilityWorld(),
   );
   // Keep the provider-qualified model id. `apiModel` is the wire id only; resolving it again
@@ -879,9 +888,15 @@ export function retainedBudgetFor(config: MyClawConfig, session: SessionData): n
 /** The model the session runs, by the chain the summarizer resolves: whose window sizes a tail.
  *  `undefined` means there is nothing configured to run. */
 function sessionRunModelId(config: MyClawConfig, session: SessionData): string | undefined {
+  // The pin again: a tail sized on the pick's window while the summary is written on the pin's
+  // model is a split the model never sees whole.
   const runModel = tryResolveRunModel(
     config,
-    { agent: agentTypeOf(session), ...(session.modelOverride ? { sessionModel: session.modelOverride } : {}) },
+    {
+      agent: agentTypeOf(session),
+      ...(pinModelOf(session) ? { forcedModel: pinModelOf(session) } : {}),
+      ...(session.modelOverride ? { sessionModel: session.modelOverride } : {}),
+    },
     availabilityWorld(),
   );
   return runModel?.model ?? session.modelOverride ?? config.llm?.defaultModel ?? config.llm?.model;

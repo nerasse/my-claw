@@ -195,6 +195,22 @@ test("a Siphon pin on a tag walks the route before it waits", async () => {
   }
 });
 
+/** The pin is the chat's model for the compaction too, over a stale pick (owner, 2026-11-29). */
+test("a Siphon pin moves the summarizer off the conversation's pick", async () => {
+  const models: string[] = [];
+  const mock = mockFetch(async (_input, init) => {
+    models.push(modelOf(init));
+    return sseFromCompletion({ choices: [{ message: { content: SUMMARY } }], usage: {} });
+  });
+  try {
+    const result = await compactSession(config(), await sessionWithLog(false, "beta-1", "alpha-1"));
+    assert.equal(result.ok, true, result.reason);
+    assert.deepEqual(models, ["alpha-1"], "the pin outranks the pick, exactly as it does for a run");
+  } finally {
+    mock.restore();
+  }
+});
+
 /** A model that answered badly is not a provider failure: another model would write the same absence. */
 test("an empty summary does not walk the route", async () => {
   const models: string[] = [];

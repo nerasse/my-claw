@@ -366,8 +366,12 @@ sérialisé.
 ### Quel modèle
 
 Celui de la session, pin d'agent et tag inclus (`tryResolveRunModel` puis
-`resolveUtilityLlmConfig`). Un sous-agent est résumé par son propre modèle, un cron par le sien. Pas
-de modèle dédié : c'est aussi ce que font codex, Claude Code, pi et oh-my-pi par défaut.
+`resolveUtilityLlmConfig`), **pin Siphon compris** : la conversation pinnée est résumée par son
+modèle pinné, exactement comme elle est exécutée par lui, et le tail verbatim est taillé sur la
+fenêtre de ce même modèle (`sessionRunModelId` lit la pin aussi, sinon le résumé partirait sur le
+pin avec un découpage taillé sur la fenêtre du pick). Un sous-agent est résumé par son propre
+modèle, un cron par le sien. Pas de modèle dédié : c'est aussi ce que font codex, Claude Code, pi et
+oh-my-pi par défaut.
 
 ## 4. Quand
 
