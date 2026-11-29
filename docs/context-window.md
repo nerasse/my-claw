@@ -232,6 +232,16 @@ session override  >  tag candidate cap  >  agent cap  >  capExempt  >  global ca
 A numeric session override wins in both directions, including over an exemption: the
 conversation has said the most recent and most specific thing.
 
+**A fallback does not leave the ladder.** The candidate a run adopts on a provider failure
+brings its own route cap, and the tag's when the candidate names none -- the same merge the
+selected candidate gets (`providerFallbackTargets` reads `candidate.contextCap ?? tag.contextCap`,
+the mirror of `build()` in run-model.ts). Before 2026-11-29 the effort travelled with the adopted
+candidate and the cap did not, so a tag pinned at 720k answered on the adopted model's declared
+window whole (1050k), and the fallback note said so out loud. The session's own Context choice
+travels with the conversation on top of it: the bridge re-applies the pick over the adopted
+candidate, exactly as it applied it over the first one at resolution. The tag's global-default
+step is not the tag and carries no cap of its own, on either path.
+
 The override is bound to the model it was chosen for, so **a pick resets it**: two writers do
 that, the app's `model.set` and the `/model` command. Picking a `tag:` drops the session's effort
 and ceiling, because the tag carries its own and the pins would outrank them (`resetPinsOnPick`

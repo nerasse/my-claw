@@ -449,6 +449,8 @@ export class AgentBridge implements AgentBackend {
     /** Every provider this run has called, across every call it has made. Mutated here. */
     tried: string[];
     runModel?: RunModel;
+    /** The conversation's own Context choice, when it made one: it outranks the adopted candidate's cap. */
+    pickContextCap?: number;
     /** This run's node in the live view: the model it names, and its rung, move with the run. */
     runNode?: { setModel: (model: string, effort?: string) => void };
     session: SessionData;
@@ -575,7 +577,14 @@ export class AgentBridge implements AgentBackend {
 
         this.recordFailedCall({ ...params, config, durationMs: Date.now() - startedAt, error: err });
         params.attempted.add(next.model);
-        config = { ...next.config, cacheKey: next.config.cacheKey ?? params.session.id };
+        // The Context choice travels with the conversation, not the model: the candidate adopted
+        // here brings its own route cap (providerFallbackTargets), and the owner's pick still
+        // outranks it, exactly as it outranked the first candidate's at resolution.
+        config = {
+          ...next.config,
+          cacheKey: next.config.cacheKey ?? params.session.id,
+          ...(params.pickContextCap !== undefined ? { contextCapOverride: params.pickContextCap } : {}),
+        };
         // The live view and every surface reading it say what is calling now, not what the run was
         // resolved to. Emitted only on a real change: the header and the status page follow it.
         // The effort travels with the model: a route walks candidates that each carry their own
@@ -1580,6 +1589,7 @@ export class AgentBridge implements AgentBackend {
             attempted: attemptedModels,
             tried: triedProviders,
             runModel,
+            ...(modelOverride?.contextCap !== undefined ? { pickContextCap: modelOverride.contextCap } : {}),
             runNode,
             session,
             message,

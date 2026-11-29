@@ -62,9 +62,10 @@ export function providerFallbackTargets(request: ProviderFallbackRequest): Provi
 
   // A candidate the resolver refuses is skipped, not fatal: one broken entry in a route must not
   // take the whole chain down with it.
-  const candidateConfig = (model: string, effort?: EffortLevel): ResolvedLlmConfig | undefined => {
+  const candidateConfig = (model: string, effort?: EffortLevel, contextCap?: number): ResolvedLlmConfig | undefined => {
     try {
-      return resolveLlmConfigForAgentMessage(config.llm, undefined, model, hasImages, effort);
+      const resolved = resolveLlmConfigForAgentMessage(config.llm, undefined, model, hasImages, effort);
+      return contextCap === undefined ? resolved : { ...resolved, contextCapOverride: contextCap };
     } catch {
       return undefined;
     }
@@ -78,11 +79,17 @@ export function providerFallbackTargets(request: ProviderFallbackRequest): Provi
    * it behind the owner's back.
    */
   const walk = (walked: RunModelRoute, fromRoute: boolean): ProviderFallbackTarget[] => {
+    // A candidate carries its own context cap, and the tag's when it does not: the same merge the
+    // selected candidate gets at resolution (build() in run-model.ts, expandTag in resolver.ts).
+    // Losing it here made the adopted candidate run on its declared window whole -- the effort
+    // travelled, the cap did not, and a tag pinned at 720k answered on a 1050k window (owner,
+    // 2026-11-29).
+    const tagCap = (config.tags ?? config.llm.tags)?.[walked.tag]?.contextCap;
     walked.candidates.forEach((candidate, index) => {
       if (index === walked.selectedIndex) return;
       if (walked.unavailableIndices?.includes(index)) return;
       if (attempted.has(candidate.model)) return;
-      const resolved = candidateConfig(candidate.model, candidate.effort);
+      const resolved = candidateConfig(candidate.model, candidate.effort, candidate.contextCap ?? tagCap);
       if (!resolved || attempted.has(resolved.model) || isCurrent(resolved)) return;
       targets.push({ model: candidate.model, config: resolved, label: `${walked.tag} route candidate ${index + 1}`, fromRoute });
     });

@@ -86,6 +86,47 @@ test("a route walks what is left of it, in order, then the global default when i
   assert.equal(targets[1]?.label, "Cheap global default");
 });
 
+/**
+ * The candidate a fallback adopts carries its route cap, and the tag's when it does not -- the
+ * same merge the selected candidate gets at resolution.
+ *
+ * The effort always travelled; the cap did not, so a tag pinned at 720k answered on the adopted
+ * model's declared window whole (1050k), and the note said so (owner, 2026-11-29).
+ */
+test("an adopted route candidate keeps the context cap the route named", () => {
+  const cfg = config();
+  cfg.tags = { Quota: { route: [{ model: "claude-sonnet-5" }, { model: "claude-opus-5", contextCap: 720000 }], fallbackToGlobalDefault: true } };
+  const targets = providerFallbackTargets({
+    config: cfg,
+    agent: "main",
+    tagRef: "tag:Quota",
+    current: { model: "claude-sonnet-5", provider: "anthropic" },
+    hasImages: false,
+    attempted: attempted(["claude-sonnet-5"]),
+  });
+  assert.equal(targets[0]?.config.contextCapOverride, 720000, "the candidate's own cap");
+
+  const fromTag = providerFallbackTargets({
+    config: { ...cfg, tags: { Quota: { route: [{ model: "claude-sonnet-5" }, { model: "claude-opus-5" }], contextCap: 480000, fallbackToGlobalDefault: true } } } as MyClawConfig,
+    agent: "main",
+    tagRef: "tag:Quota",
+    current: { model: "claude-sonnet-5", provider: "anthropic" },
+    hasImages: false,
+    attempted: attempted(["claude-sonnet-5"]),
+  });
+  assert.equal(fromTag[0]?.config.contextCapOverride, 480000, "the tag's cap when the candidate names none");
+
+  const globalStep = providerFallbackTargets({
+    config: cfg,
+    agent: "main",
+    tagRef: "tag:Quota",
+    current: { model: "claude-opus-5", provider: "anthropic" },
+    hasImages: false,
+    attempted: attempted(["claude-opus-5"]),
+  });
+  assert.equal(globalStep[0]?.config.contextCapOverride, undefined, "the global default is not the tag and carries no cap of its");
+});
+
 test("a global default already on the route is not tried twice", () => {
   // It used to come back as a last target after the route had tried it: a second go at a model
   // that just failed is a retry, and the retry schedule is what owns retries.
