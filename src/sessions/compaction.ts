@@ -568,8 +568,14 @@ export async function summarizeForCompaction(
    * account was out of quota turned every summary into an HTTP 429 while the second account sat
    * idle, where the same run would have answered on it (2026-11-02). A run walks
    * `providerFallbackTargets` on a provider failure; this is the same walk, from the same list.
+   *
+   * `fromRoute` rides along because a wall stops at the end of that route and nowhere earlier,
+   * exactly as it does for a run -- docs/quota-retry.md, "The switch outranks the fallback, not
+   * the route". The head is the route's own selection, so it is one of its entries.
    */
-  const candidates: ResolvedLlmConfig[] = [summarizerConfig(resolved)];
+  const candidates: Array<{ config: ResolvedLlmConfig; fromRoute: boolean }> = [
+    { config: summarizerConfig(resolved), fromRoute: true },
+  ];
   for (const target of providerFallbackTargets({
     config,
     agent: agentTypeOf(session),
@@ -581,7 +587,7 @@ export async function summarizeForCompaction(
     hasImages: false,
     attempted: new Set([resolved.model]),
   })) {
-    candidates.push(summarizerConfig(target.config));
+    candidates.push({ config: summarizerConfig(target.config), fromRoute: target.fromRoute });
   }
 
   /**
@@ -690,7 +696,7 @@ export async function summarizeForCompaction(
 
   let attempt: SummaryAttempt | undefined;
   for (let index = 0; index < candidates.length; index++) {
-    const llmConfig = candidates[index]!;
+    const llmConfig = candidates[index]!.config;
     try {
       attempt = await attemptOn(llmConfig);
       // A model answered or refused on its own terms (an empty or incomplete summary): another
@@ -700,9 +706,13 @@ export async function summarizeForCompaction(
     } catch (err) {
       rethrowIfAborted(err, signal);
       const next = candidates[index + 1];
-      // The owner's decision outranks the chain, exactly as it does for a run: a conversation with
-      // the quota switch on waits the wall out instead of quietly answering on another model.
-      if (next && waitsForQuotaOf(session) && isQuotaFailure(err)) {
+      const accounts = candidates.map((candidate) => candidate.config);
+      // The owner's decision outranks the run's *siblings*, never the route he wrote: a tag is the
+      // model, in order, and a wall moves along it before anything waits (docs/quota-retry.md).
+      // Refusing to walk it was a run per tick: the wait re-armed "now" every pass because another
+      // candidate had room, the summarizer died on the first account again, and a thread on
+      // `tag:Quota` looped on a route that would have answered (2026-11-29).
+      if (isQuotaFailure(err) && waitsForQuotaOf(session) && !next?.fromRoute) {
         return {
           ok: false,
           reason: `Compaction error: ${err instanceof Error ? err.message : String(err)}`,
@@ -710,18 +720,18 @@ export async function summarizeForCompaction(
           // The whole chain, not the model that happened to fail: the wait is armed by asking
           // every account that could have written this summary (2026-11-23, a compaction wall on
           // Anthropic parked the thread behind its weekly while a ChatGPT week reopened first).
-          cause: withRouteProviders(withProvider(err, llmConfig), candidates),
+          cause: withRouteProviders(withProvider(err, llmConfig), accounts),
         };
       }
       if (!next || !(isProviderOutage(err) || isQuotaSpent(err) || isCapabilityRefusal(err))) {
-        throw withRouteProviders(withProvider(err, llmConfig), candidates);
+        throw withRouteProviders(withProvider(err, llmConfig), accounts);
       }
       const reason = String((err as Error | undefined)?.message ?? err).slice(0, 200);
       void log("warn", "compaction provider fallback", {
         sessionId: session.id,
         failedModel: llmConfig.model,
         provider: llmConfig.provider,
-        targetModel: next.model,
+        targetModel: next.config.model,
         reason,
       });
     }

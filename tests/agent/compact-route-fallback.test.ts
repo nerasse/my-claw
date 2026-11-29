@@ -53,7 +53,7 @@ function config(): MyClawConfig {
 
 const SUMMARY = `1. What the owner asked 2. What was built ${"and the rest of it ".repeat(5)}`;
 
-function sessionWithLog(quotaRetry?: boolean): Promise<LegacySessionData> {
+function sessionWithLog(quotaRetry?: boolean, modelOverride = "tag:TwoAccounts"): Promise<LegacySessionData> {
   const now = new Date().toISOString();
   const data: LegacySessionData = {
     id: SESSION_ID,
@@ -62,7 +62,7 @@ function sessionWithLog(quotaRetry?: boolean): Promise<LegacySessionData> {
     createdAt: now,
     lastActiveAt: now,
     messages: [],
-    modelOverride: "tag:TwoAccounts",
+    modelOverride,
     ...(quotaRetry ? { quotaRetry: { enabled: true } } : {}),
   };
   return (async () => {
@@ -106,11 +106,36 @@ test("a tag whose first account is spent is summarized on its second", async () 
 });
 
 /**
- * The switch outranks the chain, exactly as it does for a run: a conversation that asked to wait
- * out its walls does not quietly answer on another account. The pass hands the failure back with
- * `retryableQuota`, and the channel queues the compaction on the wait.
+ * The switch outranks the run's *siblings*, never the route the owner wrote -- docs/quota-retry.md,
+ * "The switch outranks the fallback, not the route".
+ *
+ * Refusing the walk as soon as the switch was on is the loop the owner hit on 2026-11-29: a thread
+ * on `tag:Quota` compacted against its spent first account, the wait re-armed "now" because the
+ * second account had room, the next run died on the first one again -- one run per tick, for ever.
+ * The switch refuses the models the pick never named, not the ones it did.
  */
-test("with the quota switch on, a wall stops the chain instead of borrowing another account", async () => {
+test("with the quota switch on, a wall still moves along the route", async () => {
+  const models: string[] = [];
+  const mock = mockFetch(async (_input, init) => {
+    const model = modelOf(init);
+    models.push(model);
+    if (model === "alpha-1") return spentPlan();
+    return sseFromCompletion({ choices: [{ message: { content: SUMMARY } }], usage: {} });
+  });
+  try {
+    const result = await compactSession(config(), await sessionWithLog(true));
+    assert.equal(result.ok, true, result.reason);
+    assert.deepEqual(models, ["alpha-1", "beta-1"], "the route first, switch or not");
+  } finally {
+    mock.restore();
+  }
+});
+
+/**
+ * A route that is spent end to end is where the pass stops and the wait begins: the run ends on the
+ * wall, parks, and compacts its own start when it resumes (owner, 2026-11-22).
+ */
+test("with the quota switch on, a spent route parks the pass instead of answering elsewhere", async () => {
   const models: string[] = [];
   const mock = mockFetch(async (_input, init) => {
     models.push(modelOf(init));
@@ -121,13 +146,30 @@ test("with the quota switch on, a wall stops the chain instead of borrowing anot
     assert.equal(result.ok, false);
     assert.equal(result.retryableQuota, true);
     assert.match(result.reason ?? "", /Compaction error/);
-    assert.deepEqual(models, ["alpha-1"]);
+    assert.deepEqual(models, ["alpha-1", "beta-1"], "every candidate of the route, and then the wall");
     // The wait asks the chain that could have written the summary, not only the account that
     // refused: a compaction wall on one account parked the thread behind its own week while a
     // ChatGPT week reopened first (2026-11-23).
     const cause = result.cause as { provider?: string; providers?: string[] };
-    assert.equal(cause.provider, "alpha");
+    assert.equal(cause.provider, "beta");
     assert.deepEqual(cause.providers, ["alpha", "beta"]);
+  } finally {
+    mock.restore();
+  }
+});
+
+/** Off the route, the only target left is a sibling the switch refuses. */
+test("with the quota switch on, a sibling off the route is never borrowed", async () => {
+  const models: string[] = [];
+  const mock = mockFetch(async (_input, init) => {
+    models.push(modelOf(init));
+    return spentPlan();
+  });
+  try {
+    const result = await compactSession(config(), await sessionWithLog(true, "alpha-1"));
+    assert.equal(result.ok, false);
+    assert.equal(result.retryableQuota, true);
+    assert.deepEqual(models, ["alpha-1"], "the default beta-1 is not on the pick, so it is not asked");
   } finally {
     mock.restore();
   }
