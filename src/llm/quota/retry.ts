@@ -25,6 +25,19 @@ const SPENT = 99;
 export const QUOTA_RETRY_MAX_ATTEMPTS = 8;
 
 /**
+ * How many "somebody in the route has room, retry at the next tick" answers a wait gets.
+ *
+ * That answer is a retry, not a wait, and it is only right while the run can still walk to the
+ * account that has room. A run that may not walk (a fallback the conversation forbade), or a route
+ * that keeps refusing past a usage read that got it wrong, re-armed it at every tick: one run per
+ * 30 s, each dying on the same account, the pill saying "retrying now" for ever, nothing ever
+ * counted against a ceiling because that branch had none (owner, 2026-11-29). Two ticks is enough
+ * for a walk that was going to happen; past that the reset is the honest clock and
+ * `QUOTA_RETRY_MAX_ATTEMPTS` bounds it like any other wait.
+ */
+export const QUOTA_RETRY_MAX_TICKS = 2;
+
+/**
  * A wall the oracle cannot put a clock on is checked again, not abandoned.
  *
  * Not every spent plan publishes a reset: a balance can be empty with no date, a gateway can

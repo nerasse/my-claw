@@ -16,6 +16,7 @@ import {
   QUOTA_RETRY_BUFFER_MS,
   QUOTA_RETRY_MAX_ATTEMPTS,
   QUOTA_RETRY_MAX_PROBES,
+  QUOTA_RETRY_MAX_TICKS,
   probeWaitFrom,
 } from "../../src/llm/quota/retry.ts";
 import type { QuotaOutcome, QuotaSnapshot } from "../../src/llm/quota/types.ts";
@@ -172,6 +173,47 @@ test("an account of the route that already has room means retry now, not wait fo
   assert.ok(decision.wait, "the run resumes on the account that came back");
   assert.ok(Date.parse(decision.wait.at) <= Date.now(), "now, not the other account's reset");
   assert.deepEqual(decision.wait.windows, []);
+});
+
+/**
+ * "Somebody in the route has room" is a retry at the next tick, not a wait, and it is bounded.
+ *
+ * Unbounded, it was a run every 30 s that could never reach the account with room -- a walk the run
+ * may not take, or a reading that is wrong -- with the pill saying "retrying now" for ever and
+ * nothing counting against a ceiling (owner, 2026-11-29). Past a couple of ticks the published
+ * reset is the clock, which is what the pill can count down.
+ */
+test("a route with room retries at the next tick, then falls back to the reset it can name", async () => {
+  const soon = new Date(Date.now() + 600_000).toISOString();
+  const run = (previousAttempts: number) =>
+    decideQuotaWait({
+      readQuota: async (provider: string) =>
+        provider === "claude-2"
+          ? snapshot([{ label: "5 h", usedPercent: 0, resetAt: soon }])
+          : snapshot([{ label: "Week", usedPercent: 100, resetAt: soon }]),
+      err: Object.assign(new Error("HTTP 429 — quota exhausted"), {
+        status: 429,
+        provider: "chatgpt-2",
+        providers: ["claude-2", "chatgpt-2"],
+      }),
+      switchOff: false,
+      previousAttempts,
+    });
+
+  const quick = await run(QUOTA_RETRY_MAX_TICKS - 1);
+  assert.ok(quick.wait);
+  assert.ok(Date.parse(quick.wait.at) <= Date.now(), "the last tick it gets is still 'now'");
+  assert.equal(quick.wait.provider, undefined, "nothing to name: no bar is the reason");
+
+  const parked = await run(QUOTA_RETRY_MAX_TICKS);
+  assert.ok(parked.wait, "the wall is still waited on");
+  assert.equal(parked.wait.at, new Date(Date.parse(soon) + QUOTA_RETRY_BUFFER_MS).toISOString());
+  assert.equal(parked.wait.provider, "chatgpt-2", "the account that has to reopen");
+  assert.deepEqual(parked.wait.windows, ["Week"]);
+
+  const spent = await run(QUOTA_RETRY_MAX_ATTEMPTS);
+  assert.equal(spent.wait, undefined, "and the reset wait keeps its own ceiling");
+  assert.equal(spent.skipped, "gave-up");
 });
 
 test("probe gaps start soon and grow to the cap", () => {

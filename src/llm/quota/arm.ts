@@ -20,6 +20,7 @@ import {
   quotaWaitFrom,
   QUOTA_RETRY_MAX_ATTEMPTS,
   QUOTA_RETRY_MAX_PROBES,
+  QUOTA_RETRY_MAX_TICKS,
   spentWindowOf,
 } from "./retry.ts";
 import type { QuotaOutcome } from "./types.ts";
@@ -98,8 +99,11 @@ export async function decideQuotaWait(input: {
   // wait on. The run keeps its ordinary backoff.
   if (answered.length > 0 && answered.every((one) => one.spent === false)) return { skipped: "not-a-quota" };
   // Part of the route has room right now: nothing is worth waiting for, the run only has to walk
-  // back to it. One tick is the delay, not the reset of the model it died on.
-  if (answered.some((one) => one.spent === false)) {
+  // back to it. One tick is the delay, not the reset of the model it died on -- and a couple of
+  // ticks is all it gets. Past that the walk is not happening (or the reading is wrong), and a
+  // retry that can never reach the account with room is a run per tick for ever: it fell through
+  // to the published reset below instead, which is a clock the pill can count down (2026-11-29).
+  if (answered.some((one) => one.spent === false) && attempts <= QUOTA_RETRY_MAX_TICKS) {
     return { wait: { at: new Date().toISOString(), windows: [], attempts, error: message.slice(0, 200) } };
   }
   const published = readings
