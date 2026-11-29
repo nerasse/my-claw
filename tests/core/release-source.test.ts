@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   authHeaders,
   githubLatestVersion,
+  isNightlyVersion,
   nodeAssetUrl,
   releaseSource,
+  releaseTagOf,
   serverTarballUrl,
 } from "../../src/core/release-source.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
@@ -110,5 +112,60 @@ describe("the GitHub redirect", () => {
         mock.restore();
       }
     }
+  });
+});
+
+describe("the nightly channel", () => {
+  test("a nightly version is recognized and is its own tag; a stable keeps its v", () => {
+    expect(isNightlyVersion("0.7.216-nightly.1604")).toBe(true);
+    expect(isNightlyVersion("0.7.216")).toBe(false);
+    expect(isNightlyVersion("0.7.216-nightly.rc1")).toBe(false);
+    expect(releaseTagOf("0.7.216-nightly.1604")).toBe("0.7.216-nightly.1604");
+    expect(releaseTagOf("0.7.216")).toBe("v0.7.216");
+  });
+
+  test("the newest published nightly prerelease wins; stable tags and other prereleases do not count", async () => {
+    const mock = mockFetch(async () =>
+      Response.json([
+        { tag_name: "v0.7.216", prerelease: false, published_at: "2026-11-28T10:00:00Z" },
+        { tag_name: "0.7.216-nightly.1600", prerelease: true, published_at: "2026-11-28T09:00:00Z" },
+        { tag_name: "0.7.216-nightly.1604", prerelease: true, published_at: "2026-11-28T12:00:00Z" },
+        { tag_name: "v0.8.0-rc1", prerelease: true, published_at: "2026-11-28T13:00:00Z" },
+      ]),
+    );
+    try {
+      expect(await githubLatestVersion("https://github.com/o/my-claw", "nightly")).toBe("0.7.216-nightly.1604");
+    } finally {
+      mock.restore();
+    }
+  });
+
+  test("a nightly tag a draft carries is not a nightly: prerelease is the gate", async () => {
+    const mock = mockFetch(async () =>
+      Response.json([{ tag_name: "0.7.216-nightly.1604", prerelease: false, published_at: "2026-11-28T12:00:00Z" }]),
+    );
+    try {
+      expect(await githubLatestVersion("https://github.com/o/my-claw", "nightly")).toBeUndefined();
+    } finally {
+      mock.restore();
+    }
+  });
+
+  test("a list with no nightly answers nothing, and so does a failing API", async () => {
+    for (const answer of [Response.json([]), new Response("no", { status: 404 }), Response.json({ message: "bad" })]) {
+      const mock = mockFetch(async () => answer);
+      try {
+        expect(await githubLatestVersion("https://github.com/o/my-claw", "nightly")).toBeUndefined();
+      } finally {
+        mock.restore();
+      }
+    }
+  });
+
+  test("a nightly asset URL points at the tag that is the version", () => {
+    process.env["MY_CLAW_RELEASE_URL"] = "https://github.com/o/my-claw";
+    expect(serverTarballUrl("0.7.216-nightly.1604")).toBe(
+      "https://github.com/o/my-claw/releases/download/0.7.216-nightly.1604/my-claw-0.7.216-nightly.1604-linux-x64.tar.gz",
+    );
   });
 });

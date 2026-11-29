@@ -38,6 +38,7 @@ function surface(options: { admin?: boolean; clientCertHeader?: string } = {}) {
   return createNodeSurface({
     nodes: () => (options.clientCertHeader ? { clientCertHeader: options.clientCertHeader } : undefined),
     authorizeAdmin: () => options.admin === true,
+    updateChannel: () => "stable",
   });
 }
 

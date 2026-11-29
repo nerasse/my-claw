@@ -1,0 +1,98 @@
+name: nightly
+
+# A build of main after every push, published as a prerelease so /releases/latest never points
+# at it: the stable channel keeps reading the release workflow's tags, and an install that opts
+# in (update.channel: nightly in config.json) follows these instead.
+#
+# The tag IS the version (`0.7.216-nightly.1604`): the version regexes of every updater accept
+# exactly that shape, and the download URLs are built from the tag as-is.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+env:
+  BUN_VERSION: "1.3.13"
+
+jobs:
+  nightly:
+    name: Check, test, build, publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Full history: the nightly's version suffix is the commit count.
+          fetch-depth: 0
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq curl ffmpeg ripgrep
+
+      - name: Install project dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check types
+        run: bun run check
+
+      - name: Check test types
+        run: bun run check:test
+
+      - name: Run tests
+        run: bun test
+
+      - name: Stamp the nightly version
+        run: |
+          base=$(jq -r .version package.json)
+          count=$(git rev-list --count HEAD)
+          version="${base}-nightly.${count}"
+          jq --arg v "$version" '.version=$v' package.json > package.json.new
+          mv package.json.new package.json
+          echo "nightly_version=${version}" >> "$GITHUB_ENV"
+
+      - name: Build the server tarball
+        run: bash packaging/build-tar.sh
+
+      - name: Build the node client binaries
+        run: bash scripts/build-node-client.sh
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A manual rerun of the same commit derives the same version: replace, never fail on it.
+          gh release view "${nightly_version}" >/dev/null 2>&1 && gh release delete "${nightly_version}" --cleanup-tag --yes || true
+          gh release create "${nightly_version}" \
+            --prerelease \
+            --title "nightly ${nightly_version}" \
+            --notes "Nightly build of main @ $(git rev-parse --short HEAD). Not a release: it carries exactly what main carries." \
+            "dist/my-claw-${nightly_version}-linux-x64.tar.gz" \
+            dist/node/my-claw-node-"${nightly_version}"-*
+
+      - name: Keep the last seven nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName,isPrerelease,publishedAt \
+            --jq 'map(select(.isPrerelease and (.tagName | test("^\\d+\\.\\d+\\.\\d+-nightly\\.\\d+$")))) | sort_by(.publishedAt) | reverse | .[7:][] | .tagName' \
+            | while read -r old; do
+                echo "removing old nightly ${old}"
+                gh release delete "$old" --cleanup-tag --yes
+              done

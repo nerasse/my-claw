@@ -26,6 +26,21 @@ The app repository is the server one with `-app` appended (`nerasse/my-claw` giv
 No token and no rate limit: the redirect is plain HTML, and the assets are served by the release
 CDN. `HEAD` answers with `Content-Length`, which is what the updater sizes its temp space with.
 
+## The nightly channel
+
+Every reader above takes a channel (stable by default, `update.channel` in config.json;
+docs/auto-update.md). Stable is the table above, unchanged. Nightly resolves differently:
+
+| What | Where |
+|---|---|
+| newest nightly version | `api.github.com/repos/<owner>/<repo>/releases?per_page=30`, filtered to published prereleases whose tag is a nightly version; no token on a public repository |
+| every asset | same as stable, but the tag IS the version: `<url>/releases/download/0.7.216-nightly.1604/...` |
+
+A nightly version is `<base>-nightly.<commit count>` (`0.7.216-nightly.1604`), and its tag is
+exactly that string with no `v`. The rules everywhere (`releaseTagOf` in TS, the `case` in the
+shell) are one: a nightly tag is its own version, a stable tag carries its `v`. A self-hosted
+layout hub decides for itself; the channel only changes what a GitHub source resolves.
+
 ## The old hub is the same source
 
 `https://dl.kssimi.fr/my-claw` maps to the GitHub repository in the client, so an install that

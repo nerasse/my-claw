@@ -392,9 +392,11 @@ fetch_payload() {
 
 RESOLVED_VERSION=""
 resolve_latest() {
-  local latest
-  echo "Checking latest version..."
-  latest="$(release_latest_server)"
+  local latest channel
+  channel="$(release_channel_config "${TARGET_HOME}/.my-claw/config.json")"
+  export MY_CLAW_UPDATE_CHANNEL="$channel"
+  echo "Checking latest version (${channel})..."
+  latest="$(release_latest_server "$channel")"
   [ -n "$latest" ] || die "could not determine the latest version from $(release_describe)"
   echo "Latest version: ${latest}"
   RESOLVED_VERSION="$latest"

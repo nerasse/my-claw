@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach, beforeEach } from "bun:test";
-import { resetAppUpdateCache, latestAppUpdate, streamAppApk } from "../../src/channels/my-claw-app/updates.ts";
+import { resetAppUpdateCache, latestAppUpdate, streamAppApk, resolveUpdateChannel, updateChannelOf } from "../../src/channels/my-claw-app/updates.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
 
 /**
@@ -50,7 +50,7 @@ describe("latestAppUpdate", () => {
     const fetchMock = record(() => Response.json(latest("0.6.143")));
     try {
       expect(await latestAppUpdate()).toEqual({
-        ok: true, version: "0.6.143", apkSize: 46936461, publishedAt: "2026-10-09T20:20:20+02:00",
+        ok: true, version: "0.6.143", apkSize: 46936461, publishedAt: "2026-10-09T20:20:20+02:00", channel: "stable",
       });
     } finally {
       fetchMock.restore();
@@ -64,9 +64,9 @@ describe("latestAppUpdate", () => {
     let answer = latest("0.6.144", { files: [{ name: "dist-web.tar.gz", size: 1 }] });
     const fetchMock = record(() => Response.json(answer));
     try {
-      expect(await latestAppUpdate(true)).toEqual({ ok: false, error: "no app release found" });
+      expect(await latestAppUpdate("stable", true)).toEqual({ ok: false, error: "no app release found" });
       answer = latest("nightly");
-      expect(await latestAppUpdate(true)).toEqual({ ok: false, error: "no app release found" });
+      expect(await latestAppUpdate("stable", true)).toEqual({ ok: false, error: "no app release found" });
     } finally {
       fetchMock.restore();
     }
@@ -78,7 +78,24 @@ describe("latestAppUpdate", () => {
       await latestAppUpdate();
       await latestAppUpdate();
       expect(fetchMock.seen).toHaveLength(1);
-      await latestAppUpdate(true);
+      await latestAppUpdate("stable", true);
+      expect(fetchMock.seen).toHaveLength(2);
+    } finally {
+      fetchMock.restore();
+    }
+  });
+
+  test("the cache is per channel: a nightly check does not serve the stable answer", async () => {
+    const fetchMock = record(() => Response.json(latest("0.6.143")));
+    try {
+      const stable = await latestAppUpdate();
+      const nightly = await latestAppUpdate("nightly");
+      expect(fetchMock.seen).toHaveLength(2);
+      if (!stable.ok || !nightly.ok) throw new Error("both channels should answer a release");
+      expect(nightly).toEqual({ ...stable, channel: "nightly" });
+      // And a repeat of either is still served from its own entry.
+      await latestAppUpdate();
+      await latestAppUpdate("nightly");
       expect(fetchMock.seen).toHaveLength(2);
     } finally {
       fetchMock.restore();
@@ -103,9 +120,9 @@ describe("latestAppUpdate", () => {
     let status = 401;
     const fetchMock = record(() => new Response("nope", { status }));
     try {
-      expect(await latestAppUpdate(true)).toEqual({ ok: false, error: "release source answered HTTP 401" });
+      expect(await latestAppUpdate("stable", true)).toEqual({ ok: false, error: "release source answered HTTP 401" });
       status = 503;
-      expect(await latestAppUpdate(true)).toEqual({ ok: false, error: "release source answered HTTP 503" });
+      expect(await latestAppUpdate("stable", true)).toEqual({ ok: false, error: "release source answered HTTP 503" });
     } finally {
       fetchMock.restore();
     }
@@ -116,7 +133,7 @@ describe("streamAppApk", () => {
   test("streams the APK from the source's path, with the key and the archive content type", async () => {
     const fetchMock = record(() => new Response("PK\x03\x04fake-bytes", { status: 200 }));
     try {
-      const res = await streamAppApk({ ok: true, version: "0.6.143", apkSize: 11, publishedAt: "" });
+      const res = await streamAppApk({ ok: true, version: "0.6.143", apkSize: 11, publishedAt: "", channel: "stable" });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("application/vnd.android.package-archive");
       expect(res.headers.get("cache-control")).toBe("no-store");
@@ -137,7 +154,7 @@ describe("streamAppApk", () => {
     const upstreamLength = String(new TextEncoder().encode(apk).length);
     const fetchMock = record(() => new Response(apk, { status: 200, headers: { "content-length": upstreamLength } }));
     try {
-      const res = await streamAppApk({ ok: true, version: "0.6.167", apkSize: 999, publishedAt: "" });
+      const res = await streamAppApk({ ok: true, version: "0.6.167", apkSize: 999, publishedAt: "", channel: "stable" });
       expect(res.headers.get("content-length")).toBe(upstreamLength);
       expect(await res.text()).toBe(apk);
     } finally {
@@ -150,7 +167,7 @@ describe("streamAppApk", () => {
     // the check reported, which is the only number left.
     const fetchMock = record(() => new Response("PK\x03\x04fake-bytes", { status: 200 }));
     try {
-      const res = await streamAppApk({ ok: true, version: "0.6.167", apkSize: 14, publishedAt: "" });
+      const res = await streamAppApk({ ok: true, version: "0.6.167", apkSize: 14, publishedAt: "", channel: "stable" });
       expect(res.headers.get("content-length")).toBeNull();
     } finally {
       fetchMock.restore();
@@ -160,10 +177,22 @@ describe("streamAppApk", () => {
   test("turns an upstream failure into 502", async () => {
     const fetchMock = record(() => new Response("not found", { status: 404 }));
     try {
-      const res = await streamAppApk({ ok: true, version: "0.6.143", apkSize: 11, publishedAt: "" });
+      const res = await streamAppApk({ ok: true, version: "0.6.143", apkSize: 11, publishedAt: "", channel: "stable" });
       expect(res.status).toBe(502);
     } finally {
       fetchMock.restore();
     }
+  });
+});
+
+describe("the channel of a check", () => {
+  test("a device that names one gets it; anything else inherits the server's", () => {
+    const server = { update: { channel: "nightly" } };
+    expect(resolveUpdateChannel(updateChannelOf(server as never), "stable")).toBe("stable");
+    expect(resolveUpdateChannel(updateChannelOf(server as never), "nightly")).toBe("nightly");
+    expect(resolveUpdateChannel(updateChannelOf(server as never), null)).toBe("nightly");
+    expect(resolveUpdateChannel(updateChannelOf(server as never), "garbage")).toBe("nightly");
+    const bare = {} as never;
+    expect(resolveUpdateChannel(updateChannelOf(bare), null)).toBe("stable");
   });
 });

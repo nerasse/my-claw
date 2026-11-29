@@ -23,7 +23,7 @@ const SERVER = "wss://myclaw.test/node";
 const fakeServer = () => ({ upgrade: () => true }) as unknown as Server<NodeSocketData>;
 
 const surface = (mtls: boolean) =>
-  createNodeSurface({ nodes: () => (mtls ? { mtls: true } : undefined), authorizeAdmin: () => true });
+  createNodeSurface({ nodes: () => (mtls ? { mtls: true } : undefined), authorizeAdmin: () => true, updateChannel: () => "stable" });
 
 /** Points fetch at the surface: pairNode speaks to the server as it would over the network. */
 function wire(surfaceMtls: boolean) {

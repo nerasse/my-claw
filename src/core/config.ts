@@ -820,6 +820,14 @@ export interface MyClawConfig {
    * server owns the persistence so a reinstall or a second device starts with the same layout.
    */
   uiPrefs?: UiPrefsConfig;
+  /** Which releases the updaters follow -- docs/auto-update.md. Absent = stable. */
+  update?: UpdateConfig;
+}
+
+/** The channel the server and everything it relays update from: stable releases or nightlies. */
+export interface UpdateConfig {
+  /** Default "stable". "nightly" follows the prerelease builds cut from main after every push. */
+  channel?: "stable" | "nightly";
 }
 
 /** App-side display preferences, persisted on the server and broadcast to every device. */

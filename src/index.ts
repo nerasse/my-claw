@@ -69,6 +69,7 @@ import { applyRunLimits, deliverOfSave, deliveryThreadOf, runLimitsOfJob } from 
 import { MyClawAppSessionStoreImpl, sanitizeThreadId } from "./channels/my-claw-app/sessions.ts";
 import { SessionFileStore } from "./channels/my-claw-app/files.ts";
 import { GeoapifyReverseGeocoder } from "./channels/my-claw-app/location.ts";
+import { updateChannelOf } from "./channels/my-claw-app/updates.ts";
 import { resolveSkillFile, transferSkill } from "./channels/my-claw-app/skills.ts";
 import {
   MAX_INSTRUCTION_BYTES,
@@ -960,6 +961,8 @@ async function main() {
     myClawApp.setNodesConfig(() => config.nodes);
     // Standing grants, read live: the app writes one and the next identical call must not ask.
     myClawApp.setGrantsConfig(() => config.tools?.alwaysAllow ?? []);
+    // The channel a device inherits when it does not name its own, read live for the same reason.
+    myClawApp.setUpdateChannel(() => updateChannelOf(config));
     myClawApp.onLocationResolver(new GeoapifyReverseGeocoder(() => process.env.GEOAPIFY_API_KEY));
 
     myClawAppRef = myClawApp;

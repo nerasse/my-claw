@@ -62,6 +62,12 @@ fi
 
 read_release_env "$ENV_FILE"
 
+# The channel this install follows (update.channel in config.json): the server's own updater,
+# the web bundle and the APK the phone is offered all read it. Exported for the helpers below and
+# for web-bundle.sh, sourced into this same shell.
+MY_CLAW_UPDATE_CHANNEL="$(release_channel_config "${TARGET_HOME}/.my-claw/config.json")"
+export MY_CLAW_UPDATE_CHANNEL
+
 # An update already under way (a `myclaw update`, or the previous tick still swapping) stops the
 # server, which the gate below reads as a free pass: the updater would start again only to die on
 # its own lock and leave this unit failed. Asked first, on the lock the updater takes.
@@ -156,8 +162,8 @@ else
   web_bundle_step() { return 0; }
 fi
 
-echo "my-claw auto-update: installed ${INSTALLED}, checking $(release_describe)..."
-LATEST="$(release_latest_server)"
+echo "my-claw auto-update: installed ${INSTALLED}, checking $(release_describe) on ${MY_CLAW_UPDATE_CHANNEL}..."
+LATEST="$(release_latest_server "$MY_CLAW_UPDATE_CHANNEL")"
 if [ -z "$LATEST" ]; then
   echo "Warning: could not resolve the latest version, retrying in 15 minutes"
   exit 0

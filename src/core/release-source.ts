@@ -19,6 +19,18 @@ export interface ReleaseSource {
   key?: string;
 }
 
+/**
+ * Which releases the updaters follow -- docs/auto-update.md. Stable reads `/releases/latest`
+ * (GitHub never points it at a prerelease). Nightly reads the newest prerelease cut from main,
+ * a tag that IS its version: `0.7.216-nightly.1604`. A layout hub always decides for itself
+ * (its latest.json), so the channel only changes what a GitHub source resolves.
+ */
+export type UpdateChannel = "stable" | "nightly";
+
+export const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly\.\d+$/;
+
+export const isNightlyVersion = (v: string): boolean => NIGHTLY_VERSION.test(v);
+
 export const DEFAULT_RELEASE_URL = "https://github.com/nerasse/my-claw";
 const LEGACY_RELEASE_URL = "https://dl.kssimi.fr/my-claw";
 
@@ -76,8 +88,60 @@ export function authHeaders(url: string, source = releaseSource()): Record<strin
   }
 }
 
-/** The newest tag of a repository, without its `v`, read off the /releases/latest redirect. */
-export async function githubLatestVersion(repo: string): Promise<string | undefined> {
+/**
+ * The tag of a release, as its download URL spells it: stable tags carry the `v`, a nightly tag
+ * is its own version (`0.7.216-nightly.1604`). Every asset URL builder goes through this.
+ */
+export function releaseTagOf(version: string): string {
+  return isNightlyVersion(version) ? version : `v${version}`;
+}
+
+interface GithubReleaseEntry {
+  tag_name?: unknown;
+  prerelease?: unknown;
+  published_at?: unknown;
+  assets?: unknown;
+}
+
+/**
+ * The releases of a GitHub repository, newest first as the API serves them, filtered to nothing:
+ * the callers pick their channel out of the entries. No token: a public repository answers.
+ */
+export async function githubReleaseList(repo: string): Promise<GithubReleaseEntry[]> {
+  const parsed = githubRepo(trim(repo));
+  if (!parsed) return [];
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/releases?per_page=30`,
+      { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(20_000) },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      return [];
+    }
+    const releases = (await response.json().catch(() => undefined)) as GithubReleaseEntry[] | undefined;
+    return Array.isArray(releases) ? releases.filter((r) => typeof r === "object" && r !== null) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The newest nightly of a repository: the first prerelease whose tag is a nightly version,
+ * newest published first.
+ */
+async function githubNightlyVersion(repo: string): Promise<string | undefined> {
+  const releases = await githubReleaseList(repo);
+  const nightlies = releases
+    .filter((r) => r.prerelease === true && typeof r["tag_name"] === "string" && NIGHTLY_VERSION.test(r["tag_name"]))
+    .sort((a, b) => String(b["published_at"] ?? "").localeCompare(String(a["published_at"] ?? "")));
+  const tag = nightlies[0]?.["tag_name"];
+  return typeof tag === "string" ? tag : undefined;
+}
+
+/** The newest version of a repository for a channel: stable strips the `v`, nightly is its tag. */
+export async function githubLatestVersion(repo: string, channel: UpdateChannel = "stable"): Promise<string | undefined> {
+  if (channel === "nightly") return githubNightlyVersion(repo);
   try {
     const response = await fetch(`${trim(repo)}/releases/latest`, {
       redirect: "manual",
@@ -109,16 +173,22 @@ async function layoutVersion(url: string, source: ReleaseSource): Promise<string
   }
 }
 
-export async function latestServerVersion(source = releaseSource()): Promise<string | undefined> {
+export async function latestServerVersion(
+  source = releaseSource(),
+  channel: UpdateChannel = "stable",
+): Promise<string | undefined> {
   if (!source) return undefined;
-  if (source.kind === "github") return githubLatestVersion(source.server);
+  if (source.kind === "github") return githubLatestVersion(source.server, channel);
   return layoutVersion(`${source.server}/server/latest.json`, source);
 }
 
 /** The node binaries ship with the server on GitHub; a layout keeps its own `node` component. */
-export async function latestNodeVersion(source = releaseSource()): Promise<string | undefined> {
+export async function latestNodeVersion(
+  source = releaseSource(),
+  channel: UpdateChannel = "stable",
+): Promise<string | undefined> {
   if (!source) return undefined;
-  if (source.kind === "github") return githubLatestVersion(source.server);
+  if (source.kind === "github") return githubLatestVersion(source.server, channel);
   return layoutVersion(`${source.server}/node/latest.json`, source);
 }
 
@@ -129,7 +199,7 @@ export function serverTarballUrl(version: string, source = releaseSource()): str
   const v = versionOf(version);
   const name = `my-claw-${v}-linux-x64.tar.gz`;
   return source.kind === "github"
-    ? `${source.server}/releases/download/v${v}/${name}`
+    ? `${source.server}/releases/download/${releaseTagOf(v)}/${name}`
     : `${source.server}/server/${v}/${name}`;
 }
 
@@ -137,7 +207,7 @@ export function nodeAssetUrl(version: string, name: string, source = releaseSour
   if (!source) return undefined;
   const v = versionOf(version);
   return source.kind === "github"
-    ? `${source.server}/releases/download/v${v}/${name}`
+    ? `${source.server}/releases/download/${releaseTagOf(v)}/${name}`
     : `${source.server}/node/${v}/${name}`;
 }
 
@@ -145,6 +215,6 @@ export function appAssetUrl(version: string, name: string, source = releaseSourc
   if (!source) return undefined;
   const v = versionOf(version);
   return source.kind === "github"
-    ? `${source.app}/releases/download/v${v}/${name}`
+    ? `${source.app}/releases/download/${releaseTagOf(v)}/${name}`
     : `${source.app}/app/${v}/${name}`;
 }

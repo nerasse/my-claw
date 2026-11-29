@@ -146,6 +146,16 @@ describe("a tick with a release key", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  test("a config.json that opts into nightly is named in the check; a layout source still decides alone", async () => {
+    const { app, script, home } = await install();
+    await writeFile(join(home, ".my-claw", ".env"), `MY_CLAW_RELEASE_URL=http://127.0.0.1:${hub.port}/my-claw\nMY_CLAW_RELEASE_KEY=${KEY}\n`);
+    await writeFile(join(home, ".my-claw", "config.json"), `{"update":{"channel":"nightly"}}`);
+    latest = "0.7.2";
+    const out = await tickAsync(app, script);
+    expect(out).toContain("on nightly...");
+    expect(out).toContain("0.7.2 available (installed 0.7.1)");
+  });
+
   test("a forge token alone is no source any more: the tick says what to do and updates nothing", async () => {
     const { app, script, home, marker } = await install();
     await writeFile(join(home, ".my-claw", ".env"), `FORGEJO_URL=http://127.0.0.1:${hub.port}\nFORGEJO_TOKEN=forge-tok\n`);

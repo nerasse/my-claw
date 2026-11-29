@@ -1,4 +1,6 @@
 import { appFileUrl, authHeaders, latestAppRelease } from "./release-source.ts";
+import type { UpdateChannel } from "../../core/release-source.ts";
+import type { MyClawConfig } from "../../core/config.ts";
 import { myClawAppLog } from "../../utils/logger.ts";
 
 /**
@@ -7,8 +9,9 @@ import { myClawAppLog } from "../../utils/logger.ts";
  * credential, and a release is served through the same authenticated surface as media.
  *
  * The wire shape is deliberately small and version-ish: `{ ok: true, version, apkSize,
- * publishedAt }` or `{ ok: false, error }`. The client compares `version` with its own
- * `versionName` and decides; everything else is presentation.
+ * publishedAt, channel }` or `{ ok: false, error }`. The client compares `version` with its own
+ * `versionName` and decides; everything else is presentation. `channel` is what the server
+ * resolved, so a phone that follows the server can say so instead of guessing.
  */
 
 export interface AppUpdateOk {
@@ -16,6 +19,7 @@ export interface AppUpdateOk {
   version: string;
   apkSize: number;
   publishedAt: string;
+  channel: UpdateChannel;
 }
 
 export interface AppUpdateError {
@@ -25,29 +29,44 @@ export interface AppUpdateError {
 
 export type AppUpdateInfo = AppUpdateOk | AppUpdateError;
 
-let cached: { at: number; value: AppUpdateInfo } | undefined;
-
-const CACHE_TTL_MS = 5 * 60 * 1000;
-
-async function fetchLatest(): Promise<AppUpdateInfo> {
-  const result = await latestAppRelease();
-  if (!result.ok) return result;
-  const { version, apkSize, publishedAt } = result.release;
-  return { ok: true, version, apkSize, publishedAt };
+/** The server's channel, as config.json spells it. Absent or anything else: stable. */
+export function updateChannelOf(config: MyClawConfig): UpdateChannel {
+  return config.update?.channel === "nightly" ? "nightly" : "stable";
 }
 
-/** Last release info, cached for a few minutes so every device check does not hammer the forge. */
-export async function latestAppUpdate(force = false): Promise<AppUpdateInfo> {
-  if (!force && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
-  const value = await fetchLatest();
-  cached = { at: Date.now(), value };
-  void myClawAppLog("info", "app update check", { ok: value.ok, version: value.ok ? value.version : undefined, size: value.ok ? value.apkSize : undefined, error: value.ok ? undefined : value.error });
+/**
+ * Which channel a device update check reads: its own override when it names one, otherwise the
+ * server's (default stable). The phone inherits the server's channel by design: the one knob in
+ * config.json moves the whole install.
+ */
+export function resolveUpdateChannel(server: UpdateChannel, requested: string | null): UpdateChannel {
+  if (requested === "stable" || requested === "nightly") return requested;
+  return server;
+}
+
+const CACHE_TTL_MS = 5 * 60 * 1000;
+let cached: Partial<Record<UpdateChannel, { at: number; value: AppUpdateInfo }>>;
+
+async function fetchLatest(channel: UpdateChannel): Promise<AppUpdateInfo> {
+  const result = await latestAppRelease(channel);
+  if (!result.ok) return result;
+  const { version, apkSize, publishedAt } = result.release;
+  return { ok: true, version, apkSize, publishedAt, channel };
+}
+
+/** Last release info per channel, cached for a few minutes so every device check does not hammer the forge. */
+export async function latestAppUpdate(channel: UpdateChannel = "stable", force = false): Promise<AppUpdateInfo> {
+  const hit = cached?.[channel];
+  if (!force && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  const value = await fetchLatest(channel);
+  cached = { ...cached, [channel]: { at: Date.now(), value } };
+  void myClawAppLog("info", "app update check", { channel, ok: value.ok, version: value.ok ? value.version : undefined, size: value.ok ? value.apkSize : undefined, error: value.ok ? undefined : value.error });
   return value;
 }
 
 /** A test hook: the cache holds module state and must not leak across files. */
 export function resetAppUpdateCache(): void {
-  cached = undefined;
+  cached = {};
 }
 
 /**

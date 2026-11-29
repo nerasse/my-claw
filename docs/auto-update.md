@@ -9,6 +9,29 @@ Two artifacts, one timer, one credential: the release source in `~/.my-claw/.env
 server tarball and the web bundle. An install without a key checks nothing and says so in the
 journal. `docs/release-source.md`.
 
+## Channels: stable and nightly
+
+Everything that updates reads one knob: `update.channel` in `~/.my-claw/config.json` (absent =
+`stable`). The channel decides what "the latest" means on a GitHub source:
+
+- **stable** (default) reads `/releases/latest`, which GitHub never points at a prerelease. Only
+  tagged releases (`vX.Y.Z`) are ever installed.
+- **nightly** reads the newest published prerelease tagged as a nightly build
+  (`X.Y.Z-nightly.<commit count>`), cut by the `nightly` workflow on every push to `main`. The tag
+  IS the version: asset URLs are built from it as-is.
+
+One knob moves the whole install: the server's own updater, the web bundle the tick brings, the
+APK the phone is offered through the app-update relay, and the node binaries a paired node fetches
+all resolve through the server's channel. A device may name its own channel on the check
+(`GET /app-update?channel=nightly`); absent, it inherits the server's.
+
+A self-hosted layout hub decides for itself (its `latest.json`): the channel only changes what a
+GitHub source resolves. Switch the server by writing `update.channel` in `~/.my-claw/config.json`
+(the app's Config editor or by hand): it hot-reloads, the next check of the timer, the relay and
+the nodes reads it live. A stable install can never see a nightly: the two channels read
+different endpoints.
+
+
 ## Pieces
 
 - `packaging/auto-update.sh` — the decision script, run out of the tree (`/opt/my-claw/current/packaging/`).

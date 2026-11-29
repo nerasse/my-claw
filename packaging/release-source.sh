@@ -15,6 +15,16 @@
 MY_CLAW_RELEASE_URL="${MY_CLAW_RELEASE_URL:-}"
 MY_CLAW_RELEASE_KEY="${MY_CLAW_RELEASE_KEY:-}"
 MY_CLAW_APP_RELEASE_URL="${MY_CLAW_APP_RELEASE_URL:-}"
+# Exported by the caller when it has read the server's config.json (`release_channel_config`);
+# stable for a bare sourcing, so a test or a shell stays on the release channel.
+MY_CLAW_UPDATE_CHANNEL="${MY_CLAW_UPDATE_CHANNEL:-stable}"
+
+# A nightly build's version: `<base>-nightly.<commit count>`. Its tag IS this string, no `v`.
+NIGHTLY_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$'
+
+# The GitHub API the nightly resolver reads. Overridable so the packaging tests can serve it on
+# loopback; never anything but api.github.com in production.
+GITHUB_API_BASE="${MY_CLAW_GITHUB_API:-https://api.github.com}"
 
 DEFAULT_RELEASE_URL="https://github.com/nerasse/my-claw"
 LEGACY_RELEASE_URL="https://dl.kssimi.fr/my-claw"
@@ -80,6 +90,13 @@ release_describe() {
   if release_configured; then echo "$MY_CLAW_RELEASE_URL"; else echo "none"; fi
 }
 
+# The channel an install follows, read out of the server's config.json. Absent, unreadable or
+# anything unexpected: stable, the same answer a bare sourcing gives.
+release_channel_config() {
+  [ -n "${1:-}" ] && [ -f "$1" ] || { echo stable; return 0; }
+  jq -r '.update.channel // "stable"' "$1" 2>/dev/null | grep -E '^(stable|nightly)$' || echo stable
+}
+
 # curl, with the key only when the source is the layout it belongs to. A redirect on GitHub ends
 # on release-assets.githubusercontent.com, and a bearer must never follow it there.
 release_curl() {
@@ -101,9 +118,28 @@ release_github_latest_tag() {
     | tr -d '\r' | awk 'tolower($1)=="location:" {print $2}' | tail -1 | sed 's|.*/||'
 }
 
-# The newest server version, or nothing.
+# The newest nightly of a repository: the newest published prerelease whose tag is a nightly
+# version, which the tag itself spells. The list endpoint answers without a token on a public
+# repository; a private one needs GH_TOKEN in the environment, like every other `gh` call.
+release_github_nightly_version() {
+  local repo="${1%/}" owner name
+  owner="$(basename "$(dirname "$repo")")"
+  name="$(basename "$repo")"
+  curl -fsS --max-time 30 -H "Accept: application/vnd.github+json" \
+    "${GITHUB_API_BASE}/repos/${owner}/${name}/releases?per_page=30" 2>/dev/null \
+    | jq -r 'sort_by(.published_at) | reverse | map(select(.prerelease and (.tag_name | test("^[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]+$")))) | .[0].tag_name // empty' 2>/dev/null \
+    | grep -E "$NIGHTLY_VERSION_RE" || true
+}
+
+# The newest server version, or nothing. A layout hub decides for itself (its latest.json); the
+# channel only changes what a GitHub source resolves.
 release_latest_server() {
+  local channel="${1:-$MY_CLAW_UPDATE_CHANNEL}"
   if release_is_github; then
+    if [ "$channel" = "nightly" ]; then
+      release_github_nightly_version "$(release_github_repo)"
+      return 0
+    fi
     local tag
     tag="$(release_github_latest_tag "$(release_github_repo)")"
     printf '%s\n' "${tag#v}" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true
@@ -113,20 +149,38 @@ release_latest_server() {
     | jq -r '.version // empty' 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true
 }
 
+# The tarball URL of one server version. A stable tag carries its `v`; a nightly tag is its
+# own version, which is how the nightly workflow publishes it.
 release_server_url() {
+  local version="$1" tag
+  case "$version" in
+    *-nightly.*) tag="$version" ;;
+    *) tag="v${version}" ;;
+  esac
   if release_is_github; then
-    printf '%s/releases/download/v%s/my-claw-%s-linux-x64.tar.gz\n' "$MY_CLAW_RELEASE_URL" "$1" "$1"
+    printf '%s/releases/download/%s/my-claw-%s-linux-x64.tar.gz\n' "$MY_CLAW_RELEASE_URL" "$tag" "$version"
     return 0
   fi
-  printf '%s/server/%s/my-claw-%s-linux-x64.tar.gz\n' "$MY_CLAW_RELEASE_URL" "$1" "$1"
+  printf '%s/server/%s/my-claw-%s-linux-x64.tar.gz\n' "$MY_CLAW_RELEASE_URL" "$version" "$version"
 }
 
 # The newest app release as its tag (v0.6.1) when it carries a web bundle, or nothing. A release
 # without one is an app-only release (an APK rebuild) and leaves the installed bundle where it is.
+# A nightly source prints the nightly's tag, which the web CLI installs under as-is.
 release_latest_web() {
+  local channel="${1:-$MY_CLAW_UPDATE_CHANNEL}"
   if release_is_github; then
     local repo tag version
     repo="$(release_app_repo)" || return 0
+    if [ "$channel" = "nightly" ]; then
+      local nightly
+      nightly="$(release_github_nightly_version "$repo")"
+      [ -n "$nightly" ] || return 0
+      if curl -fsSLI --max-time 30 "${repo}/releases/download/${nightly}/dist-web.tar.gz" >/dev/null 2>&1; then
+        printf '%s\n' "$nightly"
+      fi
+      return 0
+    fi
     tag="$(release_github_latest_tag "$repo")"
     version="${tag#v}"
     [ -n "$version" ] || return 0

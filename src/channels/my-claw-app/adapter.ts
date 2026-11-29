@@ -35,7 +35,8 @@ import type { NodeSocketData } from "../../nodes/hub.ts";
 import type { NodesConfig } from "../../core/config.ts";
 import { questionManager, type PendingQuestion } from "../../questions/manager.ts";
 import { undoManager } from "./undo.ts";
-import { latestAppUpdate, streamAppApk } from "./updates.ts";
+import { latestAppUpdate, resolveUpdateChannel, streamAppApk } from "./updates.ts";
+import type { UpdateChannel } from "../../core/release-source.ts";
 import { SocketRegistry } from "./socket-registry.ts";
 import { LiveTurnJournal } from "./live-turn.ts";
 import { StatusWatch } from "./status-watch.ts";
@@ -386,6 +387,8 @@ export class MyClawAppAdapter implements ChannelAdapter {
   private nodeSurface?: NodeSurface;
   /** Live read of `config.nodes`: the surface is built once and the config hot-reloads. */
   private nodesConfig?: () => NodesConfig | undefined;
+  /** Live read of `update.channel`: the relay routes a device's check through it. */
+  private updateChannel?: () => UpdateChannel;
   /** Live read of `config.tools.alwaysAllow`, so a grant written from the app applies at once. */
   private grantsConfig?: () => readonly ApprovalGrantConfig[];
   /** The node presence subscription, dropped on stop. */
@@ -503,6 +506,11 @@ export class MyClawAppAdapter implements ChannelAdapter {
     this.grantsConfig = read;
   }
 
+  /** The channel a device inherits when it does not name its own; live for the same reason. */
+  setUpdateChannel(read: () => UpdateChannel): void {
+    this.updateChannel = read;
+  }
+
   private files: SessionFileStore;
 
   /** Actual bound port; 0 until started. Exposed for tests. */
@@ -518,6 +526,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
       this.nodeSurface = createNodeSurface({
         nodes: this.nodesConfig,
         authorizeAdmin: (req) => Boolean(this.authenticate(req, new URL(req.url))),
+        updateChannel: () => this.updateChannel?.() ?? "stable",
       });
     }
     // A node that connects or drops is pushed to every screen: the roster's dot is the answer to
@@ -1567,12 +1576,13 @@ export class MyClawAppAdapter implements ChannelAdapter {
 
     if (url.pathname === "/app-update") {
       if (!this.authenticate(req, url)) return new Response("Unauthorized", { status: 401 });
-      return Response.json(await latestAppUpdate());
+      // A device may name its own channel (`?channel=nightly`); absent, it follows the server's.
+      return Response.json(await latestAppUpdate(resolveUpdateChannel(this.updateChannel?.() ?? "stable", url.searchParams.get("channel"))));
     }
 
     if (url.pathname === "/app-update/apk" && req.method === "GET") {
       if (!this.authenticate(req, url)) return new Response("Unauthorized", { status: 401 });
-      const info = await latestAppUpdate();
+      const info = await latestAppUpdate(resolveUpdateChannel(this.updateChannel?.() ?? "stable", url.searchParams.get("channel")));
       if (!info.ok) return new Response(info.error, { status: 404 });
       return streamAppApk(info);
     }

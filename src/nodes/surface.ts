@@ -1,7 +1,7 @@
 import type { Server, ServerWebSocket } from "bun";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { authHeaders, latestNodeVersion, nodeAssetUrl, releaseSource } from "../core/release-source.ts";
+import { authHeaders, latestNodeVersion, nodeAssetUrl, releaseSource, type UpdateChannel } from "../core/release-source.ts";
 import type { NodesConfig } from "../core/config.ts";
 import { log } from "../utils/logger.ts";
 import { removeNodeAgent, writeNodeAgent } from "./agent.ts";
@@ -28,6 +28,8 @@ export interface NodeSurfaceDeps {
   nodes: () => NodesConfig | undefined;
   /** A paired device, the same credential `/my-claw-app/ticket` takes. */
   authorizeAdmin: (req: Request) => boolean;
+  /** The channel a node inherits when it does not pin a version: the server's own. */
+  updateChannel: () => UpdateChannel;
 }
 
 export interface NodeSurface {
@@ -159,9 +161,10 @@ export function createNodeSurface(deps: NodeSurfaceDeps): NodeSurface {
     if (!source) return json({ error: "no release source on this server: run `myclaw release-key <key>`" }, 503);
 
     let version = url.searchParams.get("version") ?? "";
-    if (version && !/^\d+\.\d+\.\d+$/.test(version)) return json({ error: "invalid version" }, 400);
+    // A pin may name a nightly (`0.7.216-nightly.1604`); absent, the newest of the server's channel.
+    if (version && !/^\d+\.\d+\.\d+(-nightly\.\d+)?$/.test(version)) return json({ error: "invalid version" }, 400);
     if (!version) {
-      version = (await latestNodeVersion(source)) ?? "";
+      version = (await latestNodeVersion(source, deps.updateChannel())) ?? "";
       if (!version) {
         void log("warn", "node download: no server release", {});
         return json({ error: "no server release found" }, 502);

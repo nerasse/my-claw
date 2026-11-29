@@ -28,6 +28,7 @@ const surface = (options: { mtls?: boolean } = {}) =>
   createNodeSurface({
     nodes: () => (options.mtls ? { mtls: true } : undefined),
     authorizeAdmin: () => true,
+    updateChannel: () => "stable",
   });
 
 let savedUrl: string | undefined;
@@ -162,6 +163,17 @@ describe("the node download relay", () => {
         {},
       );
       expect(invalid?.status).toBe(400);
+
+      // A nightly pin is a valid version: the relay builds its asset URL from the tag that is
+      // the version.
+      seen.length = 0;
+      const nightly = await surface().handle(
+        new Request(`http://local/node/download?target=linux-x64&version=0.7.216-nightly.1604&code=${claim.code}`),
+        fakeServer(),
+        {},
+      );
+      expect(nightly?.status).toBe(404);
+      expect(seen.some((url) => url.endsWith("/node/0.7.216-nightly.1604/my-claw-node-0.7.216-nightly.1604-linux-x64"))).toBe(true);
     } finally {
       mock.restore();
     }
