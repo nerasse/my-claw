@@ -135,9 +135,16 @@ had one hour left.
 | What the route answers | The wait |
 | --- | --- |
 | every account has room | nothing: a burst limit, the run keeps its backoff |
-| some have room | **now**: the run only has to walk back to one of them, and one tick is the delay |
+| some have room | **now**, `QUOTA_RETRY_MAX_TICKS` times at most: the run only has to walk back to one of them, and one tick is the delay. Past that the walk is not happening, and the earliest published reset is the clock |
 | all spent, some with a published reset | the earliest of those resets, and `provider` names whose it is |
 | all spent, no clock | a probe (below) |
+
+The "some have room" row is a retry, not a wait, and it is the only row whose `at` is in the past
+when it is armed: the pill then reads "retrying now" until the next tick fires it. Unbounded, that
+is a run every 30 s that can never reach the account with room -- because the run may not walk at
+all, or because the reading is wrong -- each one dying on the same account and re-arming the same
+answer, with nothing counting against a ceiling. Two ticks is enough for a walk that was going to
+happen (owner, 2026-11-29); after that the reset, which the pill can count down.
 
 The wait carries `provider` so the pill says where the quota is coming back instead of naming the
 model the run happened to die on.
@@ -147,6 +154,14 @@ chain from the session's route, but its failure used to carry only the account t
 wait asked one provider: a wall on Anthropic parked the thread behind its weekly while a ChatGPT
 week reopened first (2026-11-23). The chain now stamps `providers` on the cause it hands back, and
 the table above applies unchanged.
+
+Its walk follows the same rule as a run's: **the route first, then the wait.** Refusing the walk as
+soon as the switch was on made the loop of 2026-11-29 -- a thread on `tag:Quota` whose first account
+was spent could not summarize on the second one, which had room, so the pass handed the wall back,
+the wait re-armed "now" from the account with room, and the next run died on the first account
+again, one run per tick. The summarizer now walks the candidates of the route exactly as the run
+does and parks only when there is no route candidate left (`!next?.fromRoute`); a sibling off the
+route is still refused, which is what the switch is for.
 
 ## The switch outranks the fallback, not the route
 
