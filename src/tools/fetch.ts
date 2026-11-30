@@ -55,9 +55,8 @@ const HTML_ENTITIES: Record<string, string> = {
 };
 
 export function htmlToText(html: string): string {
-  return html
+  return stripTagPairs(html)
     .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|head|noscript|svg|template)[\s\S]*?<\/\1>/gi, "")
     .replace(/<(?:br|hr)\s*\/?>/gi, "\n")
     .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|ul|ol|table|blockquote)>/gi, "\n")
     .replace(/<li[^>]*>/gi, "- ")
@@ -69,6 +68,34 @@ export function htmlToText(html: string): string {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+const TAG_PAIRS = ["script", "style", "head", "noscript", "svg", "template"] as const;
+const OPEN_TAG = new RegExp(`<(${TAG_PAIRS.join("|")})\\b[^>]*>`, "gi");
+const CLOSE_TAGS = new Map<string, RegExp>(TAG_PAIRS.map((name) => [name, new RegExp(`</${name}\\s*>`, "gi")]));
+
+/**
+ * Drops each `<script>...</script>`-shaped block. The regex this replaces carried a backreference,
+ * and a page of unclosed `<script`-shaped openings made the engine re-scan to the end of the text
+ * once per opening: O(openings x length) in one synchronous block on an 8 MB cap (2026-11-30
+ * freeze audit). An explicit pairing of opener and closer is linear whatever the page holds, and
+ * an unclosed block is cut to the end rather than kept: a page that never closes a tag is noise.
+ */
+function stripTagPairs(html: string): string {
+  OPEN_TAG.lastIndex = 0;
+  let out = "";
+  let copied = 0;
+  for (let m = OPEN_TAG.exec(html); m !== null; m = OPEN_TAG.exec(html)) {
+    if (m.index < copied) continue; // an opener nested inside a block already dropped
+    const close = CLOSE_TAGS.get(m[1]!.toLowerCase())!;
+    close.lastIndex = m.index + m[0].length;
+    const shut = close.exec(html);
+    const end = shut ? shut.index + shut[0]!.length : html.length;
+    out += html.slice(copied, m.index);
+    copied = end;
+    OPEN_TAG.lastIndex = end;
+  }
+  return out + html.slice(copied);
 }
 
 function looksLikeHtml(contentType: string | null, body: string): boolean {
@@ -85,22 +112,25 @@ function looksLikeHtml(contentType: string | null, body: string): boolean {
 export function isJsRenderedShell(body: string, contentType: string | null): boolean {
   if (!looksLikeHtml(contentType, body)) return false;
   if (body.length < 5000) return false;
-  const meaningful = htmlToText(body).replace(/[-|*•\s]/g, "");
+  return isShellText(htmlToText(body));
+}
+
+function isShellText(converted: string): boolean {
+  const meaningful = converted.replace(/[-|*•\s]/g, "");
   return meaningful.length < 200;
 }
 
 const JS_SHELL_HINT =
   "\n\n[Note: this page appears to be JavaScript-rendered — fetch cannot execute scripts, so there is almost no readable text here. Re-fetching will not help; use delegate_browser_task to read it in the real browser.]";
 
+/** The body as the model should read it: HTML converted, everything else as it came. */
+export function convertBody(body: string, contentType: string | null): string {
+  return looksLikeHtml(contentType, body) ? htmlToText(body) : body;
+}
+
 // Windowed output: each call is bounded (cost + context), but the model is never blind to
 // the rest — it can re-call fetch with a larger `offset` to page through the full content.
-export function processFetchBody(
-  body: string,
-  contentType: string | null,
-  offset = 0,
-  limit = MAX_FETCH_CHARS,
-): string {
-  const text = looksLikeHtml(contentType, body) ? htmlToText(body) : body;
+export function windowText(text: string, offset = 0, limit = MAX_FETCH_CHARS): string {
   const total = text.length;
   const start = Math.max(0, Math.floor(offset));
   const window = Math.min(Math.max(1, Math.floor(limit)), MAX_FETCH_CHARS);
@@ -122,6 +152,15 @@ export function processFetchBody(
       ? `\n\n[... ${total - end} caractères restants. Pour lire la suite, rappelle fetch avec offset=${end} (même URL). ...]`
       : "\n\n[fin du contenu]";
   return `${header}${slice}${footer}`;
+}
+
+export function processFetchBody(
+  body: string,
+  contentType: string | null,
+  offset = 0,
+  limit = MAX_FETCH_CHARS,
+): string {
+  return windowText(convertBody(body, contentType), offset, limit);
 }
 
 // The only two schemes this tool speaks, and a redirect is checked like a typed URL: a page that
@@ -153,7 +192,8 @@ const CACHE_MAX_ENTRIES = 50;
 const CACHE_MAX_ENTRY_CHARS = 2_000_000;
 
 interface CachedFetch {
-  raw: string;
+  /** Already converted: a cache hit must not pay the HTML passes again (2026-11-30 freeze audit). */
+  text: string;
   contentType: string | null;
   shell: boolean;
   at: number;
@@ -265,7 +305,7 @@ export function createFetchTool(options: FetchToolOptions = {}): Tool {
     if (cacheable) {
       const hit = cache.get(url);
       if (hit && Date.now() - hit.at < cacheTtlMs) {
-        let text = processFetchBody(hit.raw, hit.contentType, num(args, "offset", 0));
+        let text = windowText(hit.text, num(args, "offset", 0));
         if (hit.shell) text += JS_SHELL_HINT;
         hooks.emit("tool:fetch:request", { url, method: currentMethod, status: 200, cached: true });
         return { success: true, output: text };
@@ -327,19 +367,22 @@ export function createFetchTool(options: FetchToolOptions = {}): Tool {
 
         const rawText = await readCapped(response);
         const contentType = response.headers.get("content-type");
-        const shell = isJsRenderedShell(rawText, contentType);
-        let text = processFetchBody(rawText, contentType, num(args, "offset", 0));
+        // Converted once here: the shell check and the window below share it, and the cache keeps
+        // the converted form so no later call re-runs the HTML passes.
+        const converted = convertBody(rawText, contentType);
+        const shell = looksLikeHtml(contentType, rawText) && rawText.length >= 5000 && isShellText(converted);
+        let text = windowText(converted, num(args, "offset", 0));
         if (shell) {
           text += JS_SHELL_HINT;
         }
         hooks.emit("tool:fetch:request", { url: currentUrl, method: currentMethod, status: response.status });
         if (response.ok) {
-          if (cacheable && rawText.length <= CACHE_MAX_ENTRY_CHARS) {
+          if (cacheable && converted.length <= CACHE_MAX_ENTRY_CHARS) {
             if (cache.size >= CACHE_MAX_ENTRIES) {
               const oldest = cache.keys().next().value;
               if (oldest !== undefined) cache.delete(oldest);
             }
-            cache.set(url, { raw: rawText, contentType, shell, at: Date.now() });
+            cache.set(url, { text: converted, contentType, shell, at: Date.now() });
           }
           return { success: true, output: text };
         }
