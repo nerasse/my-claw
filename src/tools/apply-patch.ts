@@ -56,12 +56,25 @@ function occurrences(haystack: string, needle: string): number {
   return count;
 }
 
-/** 1-based lines an anchor starts on, so an ambiguity report points at real places in the file. */
-function matchLines(haystack: string, needle: string): number[] {
+/**
+ * 1-based lines an anchor starts on, so an ambiguity report points at real places in the file.
+ *
+ * Line numbers are counted incrementally between consecutive matches: slicing the prefix per
+ * occurrence copied the whole head of a large file once per hit, and a short anchor in a
+ * minified file was minutes of synchronous string traffic for five numbers (2026-11-30 freeze
+ * audit). Each character is scanned exactly once, and the walk stops at `limit`.
+ */
+function matchLines(haystack: string, needle: string, limit: number): number[] {
   const lines: number[] = [];
   let at = haystack.indexOf(needle);
-  while (at !== -1) {
-    lines.push(haystack.slice(0, at).split("\n").length);
+  let line = 1;
+  let scanned = 0;
+  while (at !== -1 && lines.length < limit) {
+    for (let i = scanned; i < at; i++) {
+      if (haystack.charCodeAt(i) === 10) line += 1;
+    }
+    scanned = at;
+    lines.push(line);
     at = haystack.indexOf(needle, at + needle.length);
   }
   return lines;
@@ -147,7 +160,7 @@ export const applyPatchTool: Tool = {
         };
       }
       if (found > 1 && !edit.all) {
-        const lines = matchLines(next, edit.old).slice(0, AMBIGUITY_SAMPLE);
+        const lines = matchLines(next, edit.old, AMBIGUITY_SAMPLE);
         return {
           success: false,
           output: "",
