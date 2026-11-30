@@ -58,6 +58,7 @@ import {
   HEALTH_GATE_MS,
 } from "./core/config-store.ts";
 import { isHealthy, decideAfterHealthGate, MAX_STRIKES } from "./core/config-health.ts";
+import { EventLoopWatchdog } from "./core/event-loop.ts";
 import { writeFileAtomically } from "./utils/atomic-write.ts";
 import { briefError } from "./utils/errors.ts";
 import { MyClawAppAdapter } from "./channels/my-claw-app/adapter.ts";
@@ -3267,6 +3268,13 @@ async function main() {
   const confirmTimer = setTimeout(() => void confirmHealthyConfig(), HEALTH_GATE_MS);
   confirmTimer.unref?.();
 
+  // The loop is the whole instance: when it stalls, nothing here can say so until it is over. The
+  // watchdog reads the stall afterwards and names it (2026-11-30: six silent minutes on a paste).
+  const loopWatchdog = new EventLoopWatchdog({
+    onBlocked: (ms) => log("warn", "event loop blocked", { ms, worstMs: loopWatchdog.worstLagMs() }),
+  });
+  loopWatchdog.start();
+
   const activeChannels: string[] = [];
   if (myClawAppRef) activeChannels.push("my-claw-app");
 
@@ -3274,6 +3282,7 @@ async function main() {
     log("info", "shutting down...", { signal });
     hooks.emit("app:shutdown", { signal });
     clearTimeout(confirmTimer);
+    loopWatchdog.stop();
     configWatcher.stop();
     stopSkillsWatcher();
     stopAgentsWatcher();

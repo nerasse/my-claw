@@ -24,6 +24,7 @@
 | Blacklist system | Complete — approval is purely blacklist-driven (empty by default = full autonomy); listed tools require an interactive accept/deny, everything else runs unconfirmed |
 | Voice / Multimedia | Complete — STT auto (Groq + faster-whisper), TTS manual (Gemini or Edge TTS + Piper), voice mode runtime, echo transcript, image vision (ffmpeg resize + base64), video frames (ffmpeg 1 frame/3s, max 20) |
 | Full wiring (index.ts) | Complete — config -> skills -> tools -> sessions -> agent -> router -> adapter |
+| Event-loop watchdog | Complete — one unref'd timer measures its own lateness; a synchronous block is named in the log right after it ends (2026-11-30: six silent minutes on a pasted message) |
 
 ## Channel Structure
 
@@ -33,6 +34,21 @@
 - The chat-platform channels (Telegram, Matrix) were removed: the app/web surface is the only one.
 
 ## Decisions
+
+### Responsiveness
+
+The process has one thread, so anything synchronous is the whole instance: while it runs, the app
+serves nothing, cron does not tick, sub-agents make no progress, and systemd still reports the unit
+active. Two rules follow, and both come from the same afternoon (2026-11-30, a 67 KB paste froze
+my-claw for six minutes):
+
+- **Nothing unbounded touches user text on the hot path.** A recall query is capped to a few
+  kilobytes and a few dozen terms, and FTS ranking happens inside the virtual table
+  (`docs/memory.md`, "What a recall query is allowed to cost").
+- **A stall is at least visible.** `src/core/event-loop.ts` beats once a second and reports the
+  lateness of the first beat after a block, because a timer cannot fire while the loop is held and
+  therefore knows exactly how long it was gone. It logs `event loop blocked` with the measured
+  milliseconds; it never restarts anything by itself.
 
 ### Channels
 
