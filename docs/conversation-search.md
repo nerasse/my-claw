@@ -64,6 +64,14 @@ database cannot be widened in place.
 `read` on one returns the block whole. A summary keeps a one-line pointer for each archived piece
 of work, and this is how the agent follows it, from any conversation.
 
+## Query cost
+
+The query is an OR of quoted terms (`src/utils/fts.ts`), deduplicated and bounded to the first 4 KB
+and 32 distinct terms: FTS5 pays per term, and a pasted message is not a search. The ranking happens
+inside the virtual table (`ORDER BY rank`, join on rowid afterwards) because bm25 evaluated over a
+join costs ~16 ms per term -- the shape that froze the whole instance on a 67 KB paste
+(docs/memory.md, "What a recall query is allowed to cost").
+
 ## Indexing
 
 The first startup backfills current and archived session JSON files once. The

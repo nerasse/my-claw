@@ -18,6 +18,26 @@ Memory grows indefinitely; cleanliness comes from consolidation, not eviction. A
 
 Pure vector search scores ~49% on long-memory benchmarks; hybrid keyword+vector ~92%. FTS5 pre-filters candidates by BM25, then cosine re-ranks in JS over that small set (<1ms). No `sqlite-vec` extension — no Bun precedent, and the JS path is fast enough.
 
+### What a recall query is allowed to cost
+
+Recall runs on every message, on the main thread, before the run starts. Two numbers keep it cheap
+and both are load-bearing (`src/utils/fts.ts`):
+
+- **A bounded term list.** The query is an OR of quoted terms, and FTS5 pays per term. A pasted
+  message is not a search: 67 217 characters produced 10 596 terms, and the synchronous query
+  behind them froze the entire instance for six minutes on 2026-11-30. The expression now stops at
+  the first 4 KB and the first 32 distinct terms. The head of a message carries its intent; a short
+  query, which is what nearly every caller sends, is untouched.
+- **Ranking inside the virtual table.** `ORDER BY bm25(entries_fts)` in a SELECT that also joins
+  `entries` makes SQLite evaluate bm25 for every matched row of every term: 163 ms per ten terms
+  against a 3 177-entry store, half a second for an ordinary sentence. Ranked inside the vtab
+  (`ORDER BY rank`) and joined on rowid afterwards, the same query is a few milliseconds. The
+  candidates pulled that way are rowids only, so over-fetching before the `superseded_by` filter
+  costs nothing.
+
+The same pattern applies to `conversations.db` (`messages_fts`, `compaction_archives_fts`), which
+reuses the same helper.
+
 ### Five consumers, one model each (or one shared)
 
 Embeddings are not one feature with one model. Five places in the engine ask "is this the same

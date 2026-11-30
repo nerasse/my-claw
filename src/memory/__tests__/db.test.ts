@@ -14,12 +14,12 @@ import {
   updateEntry,
   incrementAccess,
   purgeSuperseded,
-  toFtsQuery,
   closeMemoryDb,
   clearAllEntries,
   setEmbedding,
   getActiveNeedingEmbedding,
 } from "../db.ts";
+import { FTS_QUERY_MAX_TERMS, toFtsQuery } from "../../utils/fts.ts";
 
 const DB = join(tmpdir(), `mc-memdb-${process.pid}-${Date.now()}.db`);
 
@@ -147,4 +147,25 @@ test("toFtsQuery builds OR of quoted tokens and drops junk", () => {
   expect(toFtsQuery("a")).toBe("");
   expect(toFtsQuery("  !!!  ")).toBe("");
   expect(toFtsQuery('quote" inject')).toBe('"quote" OR "inject"');
+});
+
+/**
+ * The freeze of 2026-11-30: 67 217 characters of pasted message became 10 596 FTS terms, and the
+ * synchronous query behind them held the event loop for six minutes. The bound is what keeps that
+ * from coming back, so it is asserted on the shape rather than on a duration.
+ */
+test("a pasted message becomes a bounded number of distinct terms", () => {
+  const pasted = "le fold ne s'ouvre pas vers le bas et le header du run reste colle en haut ".repeat(900);
+  expect(pasted.length).toBeGreaterThan(60_000);
+  const terms = toFtsQuery(pasted).split(" OR ");
+  expect(terms.length).toBeLessThanOrEqual(FTS_QUERY_MAX_TERMS);
+  expect(new Set(terms).size).toBe(terms.length);
+});
+
+test("a long query still finds the entry it is about", () => {
+  const id = addEntry("the fold opens downward on the inverted list", "lesson", {}, "h-long");
+  const long = `the fold opens downward on the inverted list, ${"je repete la meme chose ".repeat(400)}`;
+  expect(long.length).toBeGreaterThan(8_000);
+  const hits = searchFts(long, 5);
+  expect(hits.map((h) => h.entry.id)).toContain(id);
 });

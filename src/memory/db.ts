@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { join, dirname } from "node:path";
 import { mkdirSync } from "node:fs";
 import { MY_CLAW_DIR } from "../core/config.ts";
+import { ftsCandidateLimit, toFtsQuery } from "../utils/fts.ts";
 import { log } from "../utils/logger.ts";
 import { type MemoryCategory, type MemoryEntry, isMemoryCategory } from "./types.ts";
 
@@ -161,18 +162,6 @@ function vectorsOf(id: number): Record<string, Float32Array> {
     if (vec) out[row.model] = vec;
   }
   return out;
-}
-
-// --- FTS query sanitization --------------------------------------------------
-
-/** Turn an arbitrary user query into a safe FTS5 MATCH expression (OR of quoted tokens). */
-export function toFtsQuery(raw: string): string {
-  const tokens = raw
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((t) => t.length >= 2);
-  if (tokens.length === 0) return "";
-  return tokens.map((t) => `"${t.replace(/"/g, "")}"`).join(" OR ");
 }
 
 // --- writes ------------------------------------------------------------------
@@ -351,14 +340,18 @@ export function searchFts(query: string, limit: number): FtsHit[] {
   try {
     const rows = d
       .prepare(
-        `SELECT e.*, bm25(entries_fts) AS bm25
-         FROM entries_fts
-         JOIN entries e ON e.id = entries_fts.rowid
-         WHERE entries_fts MATCH $match AND e.superseded_by IS NULL
-         ORDER BY bm25 ASC
+        `SELECT e.*, hits.bm25 AS bm25
+         FROM (SELECT rowid AS id, bm25(entries_fts) AS bm25
+               FROM entries_fts
+               WHERE entries_fts MATCH $match
+               ORDER BY rank
+               LIMIT $candidates) hits
+         JOIN entries e ON e.id = hits.id
+         WHERE e.superseded_by IS NULL
+         ORDER BY hits.bm25 ASC
          LIMIT $limit`,
       )
-      .all({ $match: match, $limit: limit }) as Array<Record<string, unknown>>;
+      .all({ $match: match, $candidates: ftsCandidateLimit(limit, 4), $limit: limit }) as Array<Record<string, unknown>>;
     return withVectors(rows.map(rowToEntry)).map((entry, i) => ({ entry, bm25: Number(rows[i]!["bm25"] ?? 0) }));
   } catch (err) {
     void log("warn", "memory searchFts failed", { error: String(err) });

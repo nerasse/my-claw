@@ -7,6 +7,7 @@ import { MY_CLAW_DIR } from "../core/config.ts";
 import type { UnifiedMessage } from "../channels/types.ts";
 import type { SessionData, LegacySessionData } from "../sessions/store.ts";
 import type { Entry } from "../sessions/log.ts";
+import { ftsCandidateLimit, ftsTerms, toFtsQuery } from "../utils/fts.ts";
 import { log } from "../utils/logger.ts";
 
 export type ConversationRole = "user" | "assistant";
@@ -334,18 +335,12 @@ function messageFromRow(row: MessageRow): ConversationMessage {
   };
 }
 
-function queryTokens(query: string): string[] {
-  return [...new Set(query.toLocaleLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])].filter(Boolean);
-}
-
-function toFtsQuery(query: string): string {
-  return queryTokens(query).map((token) => `"${token.replaceAll('"', "")}"`).join(" OR ");
-}
-
 function makeSnippet(content: string, query: string): string {
   const max = 320;
   if (content.length <= max) return content;
-  const tokens = queryTokens(query);
+  // The words the reader asked with, bounded like the query itself: a pasted message is not a
+  // search and its tail carries nothing the head did not.
+  const tokens = ftsTerms(query, { maxTerms: 64 });
   const lower = content.toLocaleLowerCase();
   const hit = tokens
     .map((token) => lower.indexOf(token))
@@ -487,8 +482,8 @@ export function searchConversationArchive(options: ConversationSearchOptions): C
   if (!match) return [];
 
   const limit = Math.max(1, Math.min(options.limit ?? 10, 20));
-  const where = ["messages_fts MATCH ?"];
-  const params: Array<string | number> = [match];
+  const where: string[] = [];
+  const params: Array<string | number> = [];
   if (options.platform) {
     where.push("m.platform = ?");
     params.push(options.platform);
@@ -509,14 +504,18 @@ export function searchConversationArchive(options: ConversationSearchOptions): C
   const rows = getDb()
     .prepare(
       `SELECT m.id, m.platform, m.chat_id, m.chat_type, m.thread_id, m.session_id,
-              m.agent_type, m.role, m.occurred_at, m.content, bm25(messages_fts) AS bm25
-       FROM messages_fts
-       JOIN messages m ON m.id = messages_fts.rowid
-       WHERE ${where.join(" AND ")}
-       ORDER BY bm25 ASC, m.occurred_at DESC
+              m.agent_type, m.role, m.occurred_at, m.content, hits.bm25 AS bm25
+       FROM (SELECT rowid AS id, bm25(messages_fts) AS bm25
+             FROM messages_fts
+             WHERE messages_fts MATCH ?
+             ORDER BY rank
+             LIMIT ?) hits
+       JOIN messages m ON m.id = hits.id
+       WHERE ${where.length > 0 ? where.join(" AND ") : "1 = 1"}
+       ORDER BY hits.bm25 ASC, m.occurred_at DESC
        LIMIT ?`,
     )
-    .all(...params, limit) as MessageRow[];
+    .all(match, ftsCandidateLimit(limit), ...params, limit) as MessageRow[];
 
   return rows.map((row) => ({
     ...messageFromRow(row),
@@ -763,8 +762,8 @@ export function searchCompactionArchives(options: ConversationSearchOptions): Ar
   const match = toFtsQuery(options.query);
   if (!match) return [];
   const limit = Math.max(1, Math.min(options.limit ?? 10, 20));
-  const where = ["compaction_archives_fts MATCH ?"];
-  const params: Array<string | number> = [match];
+  const where: string[] = [];
+  const params: Array<string | number> = [];
   if (options.platform) {
     where.push("a.platform = ?");
     params.push(options.platform);
@@ -784,14 +783,18 @@ export function searchCompactionArchives(options: ConversationSearchOptions): Ar
   const rows = getDb()
     .prepare(
       `SELECT a.id, a.session_id, a.platform, a.chat_id, a.thread_id, a.agent_type, a.occurred_at, a.content,
-              bm25(compaction_archives_fts) AS bm25
-       FROM compaction_archives_fts
-       JOIN compaction_archives a ON a.id = compaction_archives_fts.rowid
-       WHERE ${where.join(" AND ")}
-       ORDER BY bm25 ASC, a.occurred_at DESC
+              hits.bm25 AS bm25
+       FROM (SELECT rowid AS id, bm25(compaction_archives_fts) AS bm25
+             FROM compaction_archives_fts
+             WHERE compaction_archives_fts MATCH ?
+             ORDER BY rank
+             LIMIT ?) hits
+       JOIN compaction_archives a ON a.id = hits.id
+       WHERE ${where.length > 0 ? where.join(" AND ") : "1 = 1"}
+       ORDER BY hits.bm25 ASC, a.occurred_at DESC
        LIMIT ?`,
     )
-    .all(...params, limit) as ArchiveRow[];
+    .all(match, ftsCandidateLimit(limit), ...params, limit) as ArchiveRow[];
   return rows.map((row) => {
     const { content: _content, ...block } = archiveFromRow(row);
     return { ...block, snippet: makeSnippet(row.content, options.query), score: Math.max(0, -(row.bm25 ?? 0)) };
