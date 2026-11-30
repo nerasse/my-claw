@@ -50,6 +50,39 @@ my-claw for six minutes):
   therefore knows exactly how long it was gone. It logs `event loop blocked` with the measured
   milliseconds; it never restarts anything by itself.
 
+The full audit of 2026-11-30 (two read-only passes over `src/`) found and fixed, in the same class:
+
+- **Streaming answers.** The live strip of `MEDIA:` refs re-read the whole segment on every token;
+  a 100 KB answer cost ~55 s of accumulated main-thread CPU (measured). `StreamingMediaStrip`
+  (`utils/media.ts`) decides each line once and holds back only a tail that could still grow into
+  a ref: the same answer now strips in ~30 ms, and the machine's decisions are pinned equal to the
+  one-shot strip by tests.
+- **Tool inputs.** `apply_patch`'s ambiguity report copied the file prefix once per occurrence
+  (minutes on a short anchor in a minified file); `read` decoded a file of any size before its cap
+  applied (now refused above 64 MB, window it with bash); `bash` accumulated unbounded output in
+  memory before truncating (capped per stream at 4 MB, the job file still receives everything);
+  `ls` capped at 5000 entries.
+- **Backreference regexes.** `fetch`'s HTML conversion and `promptEchoIn`'s fence stripping each
+  carried `\1`-shaped pairs: an input of unclosed openers made the engine re-scan to the end of
+  the text once per opening. Both now pair opener and closer in one linear scan, and the fetch
+  cache stores the converted text so a windowed re-read never re-converts.
+- **Embedding inputs.** Every model embeds a few hundred tokens; a pasted message was tokenized
+  whole (tens of thousands of tokens of synchronous CPU on the local backend). `embed()` reads at
+  most 4 KB and the local pipeline truncates explicitly.
+
+Known costs left, measured or reasoned, none freeze-class under default config:
+
+- A session with **no compaction boundary** falls back to parsing its whole log at run start
+  (1.1 s on the 127 MB measurement). Auto-compaction is what bounds it; a config with compaction
+  off carries the cost by design.
+- The tool loop re-projects the prompt for the mid-run gate (~10-30 ms per iteration on a large
+  context) and `trimToContextWindow`'s drop search is quadratic while a run sits over its window.
+- The stats pages aggregate synchronously over `api_calls` and `tool_calls` (measured 380-740 ms
+  per open at 235k rows). A worker or a rollup is the fix if the tables keep growing.
+- Local ONNX embeddings run their session on the main thread (the binding is synchronous). The
+  input cap bounds a single call; a worker is the structural fix if the local backend becomes the
+  default.
+
 ### Channels
 
 - my-claw-app: WSS server, paired devices, app + web client -- the only channel
