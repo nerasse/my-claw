@@ -70,7 +70,9 @@ export interface ToolCallRecord {
  * same failure on two files is one row of the ranking and the table never holds file contents.
  */
 export function errorKind(message: string): string {
-  const first = message.replace(/^(?:Error:\s*)+/, "").split("\n", 1)[0] ?? "";
+  // The head is where a class lives; the tail of a 60 KB dump is pure cost on the same settle
+  // path (2026-11-30 freeze audit).
+  const first = message.slice(0, 2000).replace(/^(?:Error:\s*)+/, "").split("\n", 1)[0] ?? "";
   return first
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`)]+/gi, "<url>")
     .replace(/(?:~|\.{1,2})?\/[^\s"'`,:;)]+/g, "<path>")
