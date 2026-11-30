@@ -187,14 +187,14 @@ function emphasisBounds(text: string, from: number, to: number): { from: number;
 }
 
 /** Every `MEDIA:` ref of the prose, with the bounds of the text it occupies. */
-function proseRefs(text: string): Array<{ path: string; from: number; to: number }> {
-  const code = codeRanges(text);
+function proseRefs(text: string, code?: Array<{ start: number; end: number }>): Array<{ path: string; from: number; to: number }> {
+  const ranges = code ?? codeRanges(text);
   const refs: Array<{ path: string; from: number; to: number }> = [];
   MEDIA_PATTERN.lastIndex = 0;
   let match;
   while ((match = MEDIA_PATTERN.exec(text)) !== null) {
     const from = match.index;
-    if (code.some((range) => from >= range.start && from < range.end)) continue;
+    if (ranges.some((range) => from >= range.start && from < range.end)) continue;
     const path = trimRefPath(match[1]!);
     if (!path) continue;
     refs.push({ path, ...emphasisBounds(text, from, from + match[0]!.length) });
@@ -204,9 +204,13 @@ function proseRefs(text: string): Array<{ path: string; from: number; to: number
 
 /** The text with the prose refs taken out; a ref inside code is prose and stays where it is. */
 function removeProseRefs(text: string): string {
+  return removeRefs(text, proseRefs(text, codeRanges(text)));
+}
+
+function removeRefs(text: string, refs: Array<{ from: number; to: number }>): string {
   let out = "";
   let at = 0;
-  for (const ref of proseRefs(text)) {
+  for (const ref of refs) {
     out += text.slice(at, ref.from);
     at = ref.to;
   }
@@ -237,4 +241,113 @@ export function stripMediaRefsStreaming(raw: string): string {
   const stripped = removeProseRefs(raw);
   const tail = PARTIAL_REF_TAIL.exec(stripped)?.[0] ?? "";
   return stripped.slice(0, stripped.length - tail.length);
+}
+
+const FENCE_AT_LINE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * The line's inline code ranges, mirroring the per-line branch of codeRanges: pairs are matched
+ * left to right and the first run without a closer stops the scan.
+ */
+function inlineRanges(line: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < line.length; ) {
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const run = /^`+/.exec(line.slice(i))![0].length;
+    const close = line.indexOf("`".repeat(run), i + run);
+    if (close < 0) break;
+    ranges.push({ start: i, end: close + run });
+    i = close + run;
+  }
+  return ranges;
+}
+
+/** Where the first unmatched backtick run starts, or -1: everything after it is prose. */
+function unmatchedBacktickStart(line: string): number {
+  for (let i = 0; i < line.length; ) {
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const run = /^`+/.exec(line.slice(i))![0].length;
+    const close = line.indexOf("`".repeat(run), i + run);
+    if (close < 0) return i;
+    i = close + run;
+  }
+  return -1;
+}
+
+/** One line of prose with its refs taken out; a fence state of its own never applies here. */
+function stripRefsOfLine(line: string): string {
+  if (!line.includes("MEDIA:")) return line;
+  const cut = unmatchedBacktickStart(line);
+  const head = cut < 0 ? line : line.slice(0, cut);
+  const stripped = removeRefs(head, proseRefs(head, inlineRanges(head)));
+  return cut < 0 ? stripped : stripped + removeRefs(line.slice(cut), []);
+}
+
+/** A tail that could still grow into a ref is not text yet. */
+const HOLD_TAIL = /(?:MED|MEDI|MEDIA|MEDIA:|MEDIA:\/|MEDIA:\/[^\s]*)$/;
+
+/**
+ * stripMediaRefs for text that arrives as it grows.
+ *
+ * The one-shot strip reads the whole answer on every token, and a long streamed reply made
+ * that O(answer x answer) on the event loop -- the exact shape of the 2026-11-30 freeze class,
+ * reached without any adversarial input, just a long answer. This machine decides each line
+ * once and holds back only what could still change: a trailing fragment that may grow into a
+ * ref, and text after a backtick run whose closer has not arrived. What it has decided matches
+ * the one-shot strip on the same text, so the sealed message and the live stream agree.
+ */
+export class StreamingMediaStrip {
+  private decided = "";
+  private fence = "";
+  private partial = "";
+
+  /** Feed raw text; returns everything visible so far, held tails excluded. */
+  push(chunk: string): string {
+    this.partial += chunk;
+    for (;;) {
+      const nl = this.partial.indexOf("\n");
+      if (nl < 0) break;
+      this.commit(this.partial.slice(0, nl + 1));
+      this.partial = this.partial.slice(nl + 1);
+    }
+    return this.decided + this.provisional();
+  }
+
+  reset(): void {
+    this.decided = "";
+    this.fence = "";
+    this.partial = "";
+  }
+
+  private commit(line: string): void {
+    if (this.fence) {
+      const fence = FENCE_AT_LINE.exec(line)?.[1];
+      if (fence && fence[0] === this.fence[0] && fence.length >= this.fence.length) this.fence = "";
+      this.decided += line;
+      return;
+    }
+    const fence = FENCE_AT_LINE.exec(line)?.[1];
+    if (fence) {
+      this.fence = fence;
+      this.decided += line;
+      return;
+    }
+    this.decided += stripRefsOfLine(line);
+  }
+
+  /** The visible form of the line still growing: stable decisions, held tails dropped. */
+  private provisional(): string {
+    if (this.fence) return this.partial;
+    const cut = unmatchedBacktickStart(this.partial);
+    const head = cut < 0 ? this.partial : this.partial.slice(0, cut);
+    const stripped = stripRefsOfLine(head);
+    const held = HOLD_TAIL.exec(stripped);
+    return held ? stripped.slice(0, stripped.length - held[0].length) : stripped;
+  }
 }

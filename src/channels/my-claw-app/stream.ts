@@ -1,6 +1,6 @@
 import { currentRunId } from "../../utils/run-context.ts";
 import { newEntryId } from "../../sessions/log.ts";
-import { stripMediaRefsStreaming } from "../../utils/media.ts";
+import { StreamingMediaStrip, stripMediaRefsStreaming } from "../../utils/media.ts";
 import type { ToolCallInfo, ToolCallResult } from "../../agent/tool-status.ts";
 import type { ReasoningCount } from "../../agent/backend.ts";
 import { toolCardId } from "./types.ts";
@@ -33,6 +33,9 @@ export class MyClawAppStreamer {
   /** Visible text already sent for the current segment; the next delta is the diff, since the
    *  device accumulates what it receives. Held-back ref fragments never count as sent. */
   private emittedText = "";
+  /** Decides ref stripping as the answer grows, instead of re-reading the whole segment per token
+   *  (2026-11-30 freeze audit: the one-shot strip was O(answer squared) over a long reply). */
+  private stripCursor = new StreamingMediaStrip();
   private segment = 0;
   private toolCount = 0;
   /** Ids of started-but-not-yet-ended tool calls, so the end frame reuses the start's id. */
@@ -152,6 +155,7 @@ export class MyClawAppStreamer {
     if (this.finished || !this.started) return;
     this.segmentText = "";
     this.emittedText = "";
+    this.stripCursor.reset();
     // The thought is over: the replay opens its own phase, dated from when it starts.
     this.reasoningSince = undefined;
     await this.opts.send({
@@ -323,6 +327,7 @@ export class MyClawAppStreamer {
   private async pushInternal(token: string): Promise<void> {
     if (this.finished) return;
     this.segmentText += token;
+    const visible = this.stripCursor.push(token);
 
     if (!this.started) {
       if (this.segmentText.trim().length < (this.opts.minCharsBeforeDelta ?? 1)) return;
@@ -331,11 +336,11 @@ export class MyClawAppStreamer {
       // opening words of every reply, and the bubble read as if it started mid-sentence --
       // invisible on the server, which stores the full turn and replays it complete.
       await this.startSegment();
-      await this.emitDelta();
+      await this.emitDelta(visible);
       return;
     }
 
-    await this.emitDelta();
+    await this.emitDelta(visible);
   }
 
   private async waitInternal(): Promise<void> {
@@ -422,15 +427,15 @@ export class MyClawAppStreamer {
     }
     this.segmentText = "";
     this.emittedText = "";
+    this.stripCursor.reset();
     // The thinking span belongs to the bubble that was sealed: the next thought is another phase,
     // and it opens its own.
     this.reasoningSince = undefined;
     this.reasoningPainted = false;
   }
 
-  /** Sends what is newly visible after stripping, holding back an incomplete MEDIA: ref. */
-  private async emitDelta(): Promise<void> {
-    const visible = stripMediaRefsStreaming(this.segmentText);
+  /** Sends what is newly visible, the cursor having already stripped and held back. */
+  private async emitDelta(visible: string): Promise<void> {
     if (visible.length <= this.emittedText.length) return;
     await this.opts.send({
       type: "chat.stream.delta",
