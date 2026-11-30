@@ -25,6 +25,10 @@ function clampYield(value: number): number {
   return Math.min(Math.max(Math.floor(value), 0), MAX_YIELD_MS);
 }
 const MAX_OUTPUT_BYTES = 1_048_576;
+/** In-memory ceiling per output stream: the result keeps 1 MB, and the accumulator is dropped
+ * past this so a flooding command cannot build gigabytes of strings for one join (2026-11-30
+ * freeze audit). A job's file still receives the whole output. */
+const STREAM_CAP_BYTES = 4 * 1024 * 1024;
 const KILL_GRACE_MS = 2_000;
 /**
  * How long the output is still read after the shell is gone. A command that detaches a child
@@ -458,8 +462,14 @@ export const bashTool: Tool = {
       // that floods stderr past the pipe buffer. With onProgress, each stream is read chunk by
       // chunk and forwarded to the caller (throttled) so a long command shows output as it lands;
       // the accumulator still holds the full text for the final result.
+      //
+      // The accumulator is capped: a flooding command inside its wall used to accumulate
+      // gigabytes of strings in memory and then join them in one synchronous pass (2026-11-30
+      // freeze audit). Past the cap the stream keeps being read -- the child must not block on a
+      // full pipe -- and a job's file still receives everything; only the in-memory copy stops.
       const stdoutBuf: string[] = [];
       const stderrBuf: string[] = [];
+      const heldBytes = { stdout: 0, stderr: 0 };
       let stdoutFlush = "";
       let stderrFlush = "";
       let lastFlush = 0;
@@ -489,12 +499,22 @@ export const bashTool: Tool = {
             const { done, value } = await reader.read();
             if (done) break;
             const text = decoder.decode(value, { stream: true });
-            buf.push(text);
             appendToJob?.(text);
-            if (onProgress) {
-              if (which === "stdout") stdoutFlush += text;
-              else stderrFlush += text;
-              maybeFlush(false);
+            if (heldBytes[which] < STREAM_CAP_BYTES) {
+              heldBytes[which] += text.length;
+              buf.push(text);
+              if (onProgress) {
+                if (which === "stdout") stdoutFlush += text;
+                else stderrFlush += text;
+                maybeFlush(false);
+              }
+            } else if (onProgress && progressOn) {
+              // One last flush carrying the truncation note, then the live view stops: there is
+              // nothing new to show once the stream is being dropped.
+              if (which === "stdout") stdoutFlush += `\n[stream capped at ${STREAM_CAP_BYTES} bytes; output continues in the job file]\n`;
+              else stderrFlush += `\n[stream capped at ${STREAM_CAP_BYTES} bytes]\n`;
+              maybeFlush(true);
+              progressOn = false;
             }
           }
         } finally {
