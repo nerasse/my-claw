@@ -3,6 +3,10 @@ import { type Tool, type ToolResult, str, strOpt } from "./types.ts";
 import { resolveWorkspacePath } from "./workspace.ts";
 import { formatError } from "../utils/errors.ts";
 
+/** A directory past this size is a traversal, not a listing: the map below is one synchronous
+ * pass, and a million entries made it a multi-second one (2026-11-30 freeze audit). */
+const MAX_LS_ENTRIES = 5000;
+
 export const lsTool: Tool = {
   name: "ls",
   description: "List directory contents",
@@ -29,9 +33,12 @@ export const lsTool: Tool = {
       if (entries.length === 0) {
         return { success: true, output: "(empty directory)" };
       }
-      const output = entries
-        .map((e) => `${e.isDirectory() ? "d" : "f"} ${e.name}`)
-        .join("\n");
+      const shown = entries.length > MAX_LS_ENTRIES ? entries.slice(0, MAX_LS_ENTRIES) : entries;
+      const output =
+        shown
+          .map((e) => `${e.isDirectory() ? "d" : "f"} ${e.name}`)
+          .join("\n") +
+        (entries.length > MAX_LS_ENTRIES ? `\n(${entries.length} entries; showing the first ${MAX_LS_ENTRIES}. Search or glob for the rest.)` : "");
       return { success: true, output };
     } catch (e) {
       return { success: false, output: "", error: formatError(`Failed to list "${resolved}"`, e) };
