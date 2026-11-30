@@ -997,15 +997,27 @@ export class AgentBridge implements AgentBackend {
       const skillsOff = session.skillsOff ?? [];
       const skills = skillsOff.length > 0 ? allSkills.filter((s) => !skillsOff.includes(s.name)) : allSkills;
       const runWorkspace = this.workspaceFor(session);
-      const suggestedSkills = await selectRelevantSkills(
-        skills,
-        message.text,
-        // The skill suggester's own space: its vectors live in a per-process cache, never in the
-        // store, so it can run on another model with no re-embed and no risk of comparing its
-        // vectors against a memory entry's (docs/memory.md).
-        embeddingFor(this.config.memory, "skills"),
-        this.config.skills?.suggest,
-      );
+      const resuming = message.resume === true;
+      // Two recalls, each an embedding round-trip, and neither needs the other or the system
+      // prompt. Started here so they overlap with the prompt build instead of queueing in front of
+      // the run: a first token should not wait behind two embeddings taken one after the other.
+      // A recall never decides whether a run happens, so a failure here is a hint lost, not a turn.
+      const recollections = Promise.all([
+        selectRelevantSkills(
+          skills,
+          message.text,
+          // The skill suggester's own space: its vectors live in a per-process cache, never in the
+          // store, so it can run on another model with no re-embed and no risk of comparing its
+          // vectors against a memory entry's (docs/memory.md).
+          embeddingFor(this.config.memory, "skills"),
+          this.config.skills?.suggest,
+        ),
+        // A Continue adds no turn: the prompt it resumes is the one already on the log, block and all.
+        resuming ? Promise.resolve(undefined) : this.memoryContext(message, session),
+      ]).catch((err: unknown): [typeof skills, undefined] => {
+        void log("warn", "recall failed, running without it", { sessionId: session.id, error: String(err) });
+        return [[], undefined];
+      });
       // A function, not a constant: the prompt names the model it was built for, and a model
       // switched mid-run has to be named by the prompt the rest of that run carries.
       const buildPrompt = async (model: string): Promise<string> => {
@@ -1045,19 +1057,18 @@ export class AgentBridge implements AgentBackend {
       // run already recorded as an injection -- or one a force-closed run left on the log for the
       // run that reroutes it -- is not written again either.
       // A Continue adds no turn: the run picks up the conversation exactly as it stands.
-      const resuming = message.resume === true;
       if (resuming) {
         // Read again under the session's lock: the run that was going when Continue was pressed
         // may have finished since, and a finished run has nothing to pick up.
         const state = continuable(context, leafOf());
         if (!state.ok) return state.reason;
       }
+      // A Continue adds no turn: the prompt it resumes is the one already on the log, block and all.
+      const [suggestedSkills, memoryBlock] = await recollections;
       const turnContext = turnContextBlock({
         now: new Date(startedAt),
         suggested: session.promptLayersOff?.includes("suggested") ? [] : suggestedSkills,
       });
-      // A Continue adds no turn: the prompt it resumes is the one already on the log, block and all.
-      const memoryBlock = resuming ? undefined : await this.memoryContext(message, session);
       const promptText = [turnContext, memoryBlock, transformedContent].filter(Boolean).join("\n\n");
       if (!userEntryWritten && !resuming && !entries.has(message.id)) {
         recorder.user({
