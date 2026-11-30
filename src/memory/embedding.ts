@@ -25,7 +25,7 @@ function loadTransformers(): Promise<typeof Transformers> {
 
 type FeatureExtractor = (
   text: string,
-  opts: { pooling: "mean"; normalize: boolean },
+  opts: { pooling: "mean"; normalize: boolean; truncation?: boolean },
 ) => Promise<{ data: Float32Array | number[] }>;
 
 const HTTP_TIMEOUT_MS = 30_000;
@@ -163,7 +163,10 @@ function truncate(vec: Float32Array, dimensions?: number): Float32Array {
 
 async function embedLocal(text: string, cfg: EmbeddingConfig): Promise<Float32Array> {
   const pipe = await getLocalPipeline(cfg.model!);
-  const out = await pipe(text, { pooling: "mean", normalize: true });
+  // `truncation` explicit: the tokenizer's default is to encode whatever it is handed, and a model
+  // that never sees past 512 tokens was made to tokenize tens of thousands of them first
+  // (2026-11-30 freeze audit).
+  const out = await pipe(text, { pooling: "mean", normalize: true, truncation: true });
   const data = out.data instanceof Float32Array ? out.data : new Float32Array(out.data);
   return truncate(data, cfg.dimensions);
 }
@@ -224,13 +227,18 @@ async function embedHttp(text: string, cfg: EmbeddingConfig): Promise<Float32Arr
   return out?.[0] ?? null;
 }
 
+/** What one embed call may read. Every model in use embeds a few hundred tokens and discards the
+ *  rest; without a cap, a pasted message was tokenized whole -- tens of thousands of tokens of
+ *  synchronous CPU for a head the model truncates to anyway (2026-11-30 freeze audit). */
+const EMBED_MAX_CHARS = 4096;
+
 /**
  * Embed text into a normalized vector, or null if embeddings are unavailable.
  * Null triggers FTS5-only recall for that call (graceful degradation).
  */
 export async function embed(text: string, cfg?: EmbeddingConfig): Promise<Float32Array | null> {
   if (!usable(cfg)) return null;
-  const trimmed = text.trim();
+  const trimmed = text.trim().slice(0, EMBED_MAX_CHARS);
   if (!trimmed) return null;
   const active = cfg as EmbeddingConfig;
 
@@ -260,7 +268,7 @@ export async function embed(text: string, cfg?: EmbeddingConfig): Promise<Float3
 export async function embedMany(texts: string[], cfg?: EmbeddingConfig): Promise<Array<Float32Array | null>> {
   if (!usable(cfg)) return texts.map(() => null);
   const active = cfg as EmbeddingConfig;
-  const trimmed = texts.map((t) => t.trim());
+  const trimmed = texts.map((t) => t.trim().slice(0, EMBED_MAX_CHARS));
   if (active.backend === "local") {
     const out: Array<Float32Array | null> = [];
     for (const text of trimmed) out.push(await embed(text, active));

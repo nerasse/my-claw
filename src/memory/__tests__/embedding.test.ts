@@ -170,3 +170,17 @@ test("embedMany skips an empty text without shifting the ones after it", async (
   expect(Array.from(vectors[0]!)).toEqual([1, 0]);
   expect(Array.from(vectors[2]!)).toEqual([2, 0]);
 });
+
+test("a pasted message is embedded by its head, not by its whole text", async () => {
+  let input = "";
+  mock = mockFetch(async (_url?: string | URL | Request, init?: RequestInit) => {
+    input = (JSON.parse(String(init?.body)) as { input: string[] }).input[0]!;
+    return new Response(JSON.stringify({ data: [{ embedding: [0.6, 0.8] }] }), { status: 200 });
+  });
+
+  const pasted = `${"le fold ne s'ouvre pas vers le bas et le header du run reste colle en haut. ".repeat(2000)}`;
+  expect(pasted.length).toBeGreaterThan(60_000);
+  await embed(pasted, { backend: "http", model: "m", baseUrl: "http://host/v1" });
+  expect(input.length).toBeLessThanOrEqual(4096);
+  expect(input.startsWith("le fold ne s'ouvre pas")).toBe(true);
+});
