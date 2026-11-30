@@ -33,8 +33,12 @@ export function readImageDimensions(bytes: Buffer): ImageDimensions | null {
       return null;
     }
     if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      // A corrupt or huge "JPEG" without an SOF frame walks byte by byte to the end of the
+      // buffer; bounded so a big one cannot turn a dimension sniff into a scan (2026-11-30
+      // freeze audit). Real SOF markers sit in the first kilobytes.
+      const limit = Math.min(bytes.length, 4 * 1024 * 1024);
       let offset = 2;
-      while (offset + 9 < bytes.length) {
+      while (offset + 9 < limit) {
         if (bytes[offset] !== 0xff) {
           offset += 1;
           continue;
