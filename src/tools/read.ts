@@ -1,4 +1,4 @@
-import { readFile, access } from "node:fs/promises";
+import { readFile, access, stat } from "node:fs/promises";
 import { type Tool, type ToolResult, str, strOpt, numOpt } from "./types.ts";
 import { resolveWorkspacePath } from "./workspace.ts";
 import { formatError } from "../utils/errors.ts";
@@ -7,6 +7,9 @@ import { hooks } from "../hooks/index.ts";
 const MAX_READ_CHARS = 100_000;
 /** Past this, a single text result stops being a read and starts being a context incident. */
 const MAX_READ_LIMIT = 1_000_000;
+/** Past this, the file is not loaded at all: a multi-GB log would be read and decoded in one
+ * synchronous pass, and the 2026-11-30 freeze audit classed that as a freeze, not a read. */
+const MAX_READ_FILE_BYTES = 64 * 1024 * 1024;
 
 // The four formats every vision endpoint accepts, sniffed by magic bytes: a screenshot pasted
 // under a name with no extension is still an image, and extension trust is how a text file named
@@ -55,6 +58,15 @@ export const readTool: Tool = {
       return { success: false, output: `File not found: ${resolved}. Check the path and ensure the file exists.` };
     }
     try {
+      const size = (await stat(resolved)).size;
+      if (size > MAX_READ_FILE_BYTES) {
+        const mb = Math.round(size / (1024 * 1024));
+        return {
+          success: false,
+          output: `File is ${mb} MB, above the ${Math.round(MAX_READ_FILE_BYTES / (1024 * 1024))} MB read cap; it was not loaded. ` +
+            `Window it with bash (for example \`sed -n '1,2000p'\`) or search it instead.`,
+        };
+      }
       const raw = await readFile(resolved);
       const sample = raw.subarray(0, 4096);
       const mime = sniffImage(sample);
