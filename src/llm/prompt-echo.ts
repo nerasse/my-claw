@@ -35,7 +35,35 @@
  * on a space. Newlines are left alone: a reply that begins with a blank line is ordinary
  * formatting, a reply that begins *inside a line* is not.
  */
-const FENCE = /^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1.*$/gm;
+const FENCE_OPENER = /^[ \t]*(```|~~~)/gm;
+const FENCE_CLOSE_CODE = /^[ \t]*```/gm;
+const FENCE_CLOSE_TILDE = /^[ \t]*~~~/gm;
+
+/**
+ * The reply without its fenced blocks, one linear pairing of opener and closer. The regex this
+ * replaces carried a backreference, and a reply that opens fence after fence without closing
+ * them made the engine re-scan to the end of the text once per opening: O(openings x length)
+ * inside the run's completion path (2026-11-30 freeze audit). A block that never closes is kept,
+ * like the regex kept it.
+ */
+function stripFenced(text: string): string {
+  FENCE_OPENER.lastIndex = 0;
+  let out = "";
+  let copied = 0;
+  for (let open = FENCE_OPENER.exec(text); open !== null; open = FENCE_OPENER.exec(text)) {
+    if (open.index < copied) continue;
+    const close = open[1] === "```" ? FENCE_CLOSE_CODE : FENCE_CLOSE_TILDE;
+    close.lastIndex = open.index + open[0].length;
+    const shut = close.exec(text);
+    if (!shut) continue;
+    const lineEnd = text.indexOf("\n", shut.index);
+    const end = lineEnd < 0 ? text.length : lineEnd;
+    out += text.slice(copied, open.index);
+    copied = end;
+    FENCE_OPENER.lastIndex = end;
+  }
+  return out + text.slice(copied);
+}
 
 const ECHOES: ReadonlyArray<{ what: string; pattern: RegExp }> = [
   { what: "the turn context", pattern: /(?:^|\n)[ \t]*<context>[\s\S]{0,4000}?(?:Current time[:=]|Current date[:=])/i },
@@ -99,7 +127,7 @@ const ECHOES: ReadonlyArray<{ what: string; pattern: RegExp }> = [
  */
 export function promptEchoIn(text: string): string | undefined {
   if (!text.trim()) return undefined;
-  const bare = text.replace(FENCE, "");
+  const bare = stripFenced(text);
   // The named shapes first: one that says *what* was retyped is a better diagnosis than the
   // generic one, and every fixture that carries both is a named leak that happens to open on a
   // space (` maggiore\n\n<context>`). The continuation rule is the net for the ones with no marker.
