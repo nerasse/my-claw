@@ -346,6 +346,19 @@ export class RunRecorder {
     return this.entries.append({ type: "command", prompt: false, input, output, ...(details ? { details } : {}) });
   }
 
+  /**
+   * A provider's note: a retry, a spent bar, a model the run left, a picture it could not read.
+   *
+   * `prompt: false` -- this is the harness talking about the call, never something the model has
+   * to read back. It exists here because the note used to live on the live surface alone:
+   * invented by the app from a hook, with no entry behind it, so it was the one item of a thread
+   * no run could group and no reload brought back. Written, it is a row of its run like any tool
+   * card -- folded with the rest of the work, and there again when the thread is reopened.
+   */
+  note(text: string): Entry {
+    return this.entries.append({ type: "note", prompt: false, text });
+  }
+
   /** Why a run died. Display-only: stored as an assistant turn it would come back as the agent's own words. */
   failure(error: string): Entry {
     return this.entries.append({ type: "failure", prompt: false, error });

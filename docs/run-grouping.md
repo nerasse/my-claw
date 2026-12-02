@@ -100,17 +100,24 @@ La FlatList porte des **rows**, pas des items bruts :
 - un run terminal : ses items non hoistés deviennent un groupe par **segment entre deux
   messages** ;
 - **hoistés** (toujours des rows, le groupe se découpe autour) : les messages `user`
-  (réponses aux questions, injections), les résultats de commandes, les notices, les
-  bornes de compaction, **tout item `text` portant une `error`**, et **tout message de
-  l'agent** — une phase avec du texte, ou une phase qui porte des médias (ses propres refs
-  `MEDIA:`, ou les images produites par ses outils et épinglées par le `run_end`). Les
-  messages `user`, commandes et notices parce que l'agent ne les a pas écrits ; l'`error`
-  parce que c'est pourquoi le run s'est arrêté, et un groupe fermé par défaut le cacherait —
+  (réponses aux questions, injections), les résultats de commandes, les bornes de
+  compaction, **tout item `text` portant une `error`**, et **tout message de l'agent** —
+  une phase avec du texte, ou une phase qui porte des médias (ses propres refs `MEDIA:`,
+  ou les images produites par ses outils et épinglées par le `run_end`). Les messages
+  `user` et les commandes parce que l'agent ne les a pas écrits ; l'`error` parce que
+  c'est pourquoi le run s'est arrêté, et un groupe fermé par défaut le cacherait —
   un run mort après `chat.stream.start` mais avant son premier token porte ce message sur la
   phase elle-même (`abortStream`), donc **dans** le run. Une **carte d'outil** en échec n'est
   pas concernée (`isHoisted` filtre sur le `kind` avant tout) : une commande sortie non-zéro
   est du travail, pas un verdict. Une phase qui n'a fait que **réfléchir** n'est pas un
   message : elle reste dans le pli, comme les cartes d'outils ;
+- une **notice** (`[retry]`, `[vision]`, `[fallback]`) est **du travail comme le reste** :
+  le run l'écrit dans son log (`note`, `RunRecorder.note`), elle porte le run, et elle se plie
+  avec ses cartes d'outils. Hoistée, elle était la seule ligne qu'aucun groupe ne pouvait
+  réclamer : une note de sous-agent, livrée après la réponse du tour qui l'avait lancé,
+  arrivait sans run ouvert et restait collée en bas du fil jusqu'au prochain rechargement,
+  qui la faisait disparaître (owner, 2026-12-01). Une note **sans run** (une page écrite avant
+  les marqueurs, une frame live isolée) adopte le run le plus proche, comme une pensée ;
 - une notice est en plus **précédée d'une clôture de bulle** : le streamer ferme la bulle en
   cours avant qu'elle parte (`sealRunBubble`), pour que la note se place au moment où le run
   s'est arrêté et que la prose suivante ouvre sa propre bulle. Sans ça, la note s'ajoutait à
@@ -154,9 +161,9 @@ selon la dernière chose que le run a dessinée :
    sur le même rang que le bouton `⋯`, toujours à droite ;
 2. **sous son dernier pli**, quand il est mort en plein travail : une ligne à part sous
    le pli (jamais dans son titre) ;
-3. **en rangée seule**, quand sa queue n'est ni un message ni un pli (une notice, une
-   pensée), ou quand le run n'a **rien dessiné du tout** : l'empreinte est alors son
-   unique trace dans le fil, à la place où le travail aurait été.
+3. **en rangée seule**, quand sa queue n'est ni un message ni un pli (une pensée, ou
+   rien d'autre qu'une note sans run), ou quand le run n'a **rien dessiné du tout** :
+   l'empreinte est alors son unique trace dans le fil, à la place où le travail aurait été.
 
 Un pli qui ne contient qu'une carte d'outil n'affiche **pas de barre du tout** : la carte
 est rendue directement, et l'empreinte, quand ce pli est la fin du run, passe sous elle.

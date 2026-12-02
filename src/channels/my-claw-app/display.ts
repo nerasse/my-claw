@@ -980,7 +980,11 @@ export function displayOf(
     }
 
     if (entry.type === "note") {
-      out.push(withRun({ id: entry.id, role: "assistant", text: entry.text, ts }));
+      // A provider's note is an item of its run like the rest of the work, and it says what kind it
+      // is so the app draws it as the note it is rather than as something the agent wrote. The
+      // live surface sends the same thing on `chat.message` with `notice: true`; without this the
+      // two surfaces disagreed by every note, and a reopened thread lost them all.
+      out.push(withRun({ id: entry.id, role: "assistant", text: entry.text, ts, notice: true }));
       continue;
     }
 

@@ -70,6 +70,7 @@ import { MyClawAppSessionStoreImpl, sanitizeThreadId } from "./channels/my-claw-
 import { SessionFileStore } from "./channels/my-claw-app/files.ts";
 import { GeoapifyReverseGeocoder } from "./channels/my-claw-app/location.ts";
 import { updateChannelOf } from "./channels/my-claw-app/updates.ts";
+import { noticeBelongsToThread } from "./channels/my-claw-app/notice-route.ts";
 import { resolveSkillFile, transferSkill } from "./channels/my-claw-app/skills.ts";
 import {
   MAX_INSTRUCTION_BYTES,
@@ -338,7 +339,7 @@ async function main() {
   // fall back off a configured model, and the provider notes a retry or a wall owes the reader.
   // Registered per channel where the adapter is built, so one subscriber serves all three and a
   // disabled channel simply has no sender.
-  const noticeSenders = new Map<string, (chatId: string, text: string, threadId?: string) => Promise<void>>();
+  const noticeSenders = new Map<string, (chatId: string, text: string, threadId?: string, entryId?: string) => Promise<void>>();
   hooks.on("model:fallback", (event) => {
     const send = noticeSenders.get(event.platform);
     if (!send) return;
@@ -350,7 +351,15 @@ async function main() {
   // A retry, a wall, a model the run left. Stated as a notice rather than written into the answer
   // -- it used to ride the token stream, and three of them above a reply read as three failures
   // that vanished on the next reload (2026-11-13).
+  //
+  // The run it is about writes it too (`RunRecorder.note`), which is what makes it an item of the
+  // thread rather than a line the app has to invent. The live frame goes out only when that run is
+  // the conversation the note names: a sub-agent and a cron run answer through the chat that
+  // started them (their message carries its chat and thread), so a notice delivered that way spoke
+  // about a model the conversation never ran, on a thread nothing could group it with -- and a
+  // reload dropped it, since the parent's log never held it (owner, 2026-12-01).
   hooks.on("provider:notice", (event) => {
+    if (!noticeBelongsToThread(event)) return;
     const send = noticeSenders.get(event.platform);
     if (!send) return;
     // The bubble the run is writing into is closed first, so the note lands at the moment it
@@ -358,7 +367,7 @@ async function main() {
     // was dragged to the bottom of the turn and read as stuck there (owner, 2026-11-14).
     void sealRunBubble(event.sessionId)
       .catch(() => {})
-      .then(() => send(event.chatId, event.note, event.threadId))
+      .then(() => send(event.chatId, event.note, event.threadId, event.entryId))
       .catch((err) =>
         void log("warn", "provider notice not delivered", { platform: event.platform, error: String(err) }),
       );
@@ -967,7 +976,7 @@ async function main() {
     myClawApp.onLocationResolver(new GeoapifyReverseGeocoder(() => process.env.GEOAPIFY_API_KEY));
 
     myClawAppRef = myClawApp;
-    noticeSenders.set("my-claw-app", (chatId, text, threadId) => myClawApp.send(chatId, { text, notice: true, threadId }));
+    noticeSenders.set("my-claw-app", (chatId, text, threadId, id) => myClawApp.send(chatId, { text, notice: true, threadId, ...(id ? { id } : {}) }));
 
     // A send that lands during a compaction is held by the router until the history stops moving,
     // which is a minute or two with nothing on the wire. The device is told so the bubble says it

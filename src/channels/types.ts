@@ -124,6 +124,14 @@ export interface Attachment {
 }
 
 export interface OutgoingMessage {
+  /**
+   * The id this message already has in the log, when it has one.
+   *
+   * A provider note is written as an entry before it is announced (`RunRecorder.note`), and the
+   * app merges a page with the frames it already holds by id: two ids for one note drew it twice
+   * on every mid-run sync.
+   */
+  id?: string;
   text: string;
   attachments?: Attachment[];
   replyToId?: string;

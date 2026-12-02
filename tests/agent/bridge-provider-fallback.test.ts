@@ -1076,3 +1076,42 @@ test("an empty final answer moves the route instead of dying on the same account
     mock.restore();
   }
 });
+
+/**
+ * A note is an entry of the run that raised it, like a tool card.
+ *
+ * Live-only, it was the one item of a thread nothing could group: the app appended it to whatever
+ * run was open, or to none, so it hung under the last answer of a conversation whose model never
+ * even was that one -- and the next reload dropped it, since no log held it. The owner, 2026-12-01:
+ * "y a des erreurs vision ou retry qui restent bloquées en bas ... pourquoi c'est pas un item comme
+ * les autres ?"
+ */
+test("the notes a run owes are written inside the run, and never into the prompt", async () => {
+  const mock = mockFetch(async (_input, init) => {
+    const model = modelOf(init);
+    if (model === "alpha-1") return failure(402, "upstream unavailable");
+    return jsonAnswer("fini sur le defaut");
+  });
+  const bridge = new AgentBridge(config(), new ToolRegistry(), new SkillRegistry());
+  const { signal, end } = runRegistry.startRoot(SESSION_ID);
+
+  try {
+    await run(bridge, createSession("alpha-1"), signal);
+    const log = await sessionLogOf(SESSION_ID);
+    await log.flush();
+    const entries = await log.all();
+    const at = (type: string) => entries.findIndex((entry) => entry.type === type);
+    const notes = entries.filter((entry) => entry.type === "note");
+    // A retry, then the switch: the two rows the thread draws, in the order it drew them.
+    assert.deepEqual(notes.map((entry) => (entry as { text: string }).text.match(/^\[[a-z]+\]/)?.[0]), ["[retry]", "[fallback]"]);
+    // Inside the run, not beside it: the markers are what a reopened thread groups by.
+    assert.ok(at("run_start") < entries.findIndex((entry) => entry.type === "note"), "the note lands after the run opened");
+    assert.ok(entries.findIndex((entry) => entry.type === "note") < at("run_end"), "the note lands before the run closed");
+    // And never in the prompt: the model reads its own conversation, not the harness's remarks
+    // about the calls it made.
+    assert.equal(entries.filter((entry) => entry.type === "note").every((entry) => entry.prompt === false), true);
+  } finally {
+    end();
+    mock.restore();
+  }
+});

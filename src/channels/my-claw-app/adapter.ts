@@ -742,7 +742,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
 
     // A scheduled job's report is not the owner speaking: it goes out as the delivery frame the
     // reload will draw from the log, so the live thread and a reopened one agree (2026-11-17).
-    const id = crypto.randomUUID();
+    const id = message.id ?? crypto.randomUUID();
     if (message.cron) {
       const delivery = {
         type: "chat.cron.delivery" as const,

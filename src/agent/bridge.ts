@@ -455,6 +455,8 @@ export class AgentBridge implements AgentBackend {
     runNode?: { setModel: (model: string, effort?: string) => void };
     session: SessionData;
     message: UnifiedMessage;
+    /** This run's log: a note is an entry of it, and a note with no entry is a row nothing groups. */
+    recorder: RunRecorder;
     agentToolType: string;
     iteration: number;
     streaming: boolean;
@@ -660,17 +662,22 @@ export class AgentBridge implements AgentBackend {
    * answer alone, so the two surfaces disagreed by exactly the notes -- "je vois trois erreurs en
    * live et une seule apres refresh" (2026-11-13).
    *
-   * The live surface gets them as system notices instead (`provider:notice`), which are drawn apart
-   * from the agent's voice and are not part of the answer at all.
+   * It is written to the run's own log (`RunRecorder.note`) and the live surface gets it as a
+   * system notice (`provider:notice`), which is drawn apart from the agent's voice. Both, because
+   * a note the log does not hold is a row nothing can group: the app appended it to whatever run
+   * was open, or to none, and it hung under a thread it did not belong to until the next reload
+   * dropped it (owner, 2026-12-01).
    */
-  private noteFallback(note: string, params: { session: SessionData; message: UnifiedMessage }): void {
+  private noteFallback(note: string, params: { session: SessionData; message: UnifiedMessage; recorder?: RunRecorder }): void {
     void log("warn", "provider fallback", { note });
+    const entry = params.recorder?.note(note);
     hooks.emit("provider:notice", {
       platform: params.message.platform,
       chatId: params.message.chatId,
       ...(params.message.threadId ? { threadId: params.message.threadId } : {}),
       sessionId: params.session.id,
       note,
+      ...(entry ? { entryId: entry.id } : {}),
     });
   }
 
@@ -1267,7 +1274,7 @@ export class AgentBridge implements AgentBackend {
           reason: "capability",
           ...(llmConfig.effort ? { effort: llmConfig.effort } : {}),
         });
-        this.noteFallback(`[vision] ${previous} cannot read images → ${llmConfig.model}`, { session, message });
+        this.noteFallback(`[vision] ${previous} cannot read images → ${llmConfig.model}`, { session, message, recorder });
         void log("info", "run moved to the vision fallback", {
           sessionId: session.id,
           from: previous,
@@ -1286,7 +1293,7 @@ export class AgentBridge implements AgentBackend {
           const dropped = imageAttachmentsOf(message).length;
           this.noteFallback(
             `[vision] ${dropped} image${dropped === 1 ? "" : "s"} not attached: ${llmConfig.model} cannot read images, and no vision fallback is configured.`,
-            { session, message },
+            { session, message, recorder },
           );
         }
       }
@@ -1370,7 +1377,7 @@ export class AgentBridge implements AgentBackend {
             visionNoticeShown = true;
             this.noteFallback(
               `[vision] ${pendingVisionImages} image${pendingVisionImages === 1 ? "" : "s"} not attached: ${llmConfig.model} cannot read images, and no vision fallback is configured.`,
-              { session, message },
+              { session, message, recorder },
             );
           }
         }
@@ -1593,6 +1600,7 @@ export class AgentBridge implements AgentBackend {
             runNode,
             session,
             message,
+            recorder,
             agentToolType,
             iteration,
             streaming,

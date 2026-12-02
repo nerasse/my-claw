@@ -1220,3 +1220,49 @@ function cardsOf(entries: readonly Entry[]): Map<string, Entry> {
   for (const entry of entries) if (entry.type === "tool" && !cards.has(entry.callId)) cards.set(entry.callId, entry);
   return cards;
 }
+
+describe("displayOf: a provider's note", () => {
+  /**
+   * A retry, a spent bar, a picture a model could not read: the run says it, the log keeps it.
+   *
+   * It used to exist on the live surface alone, invented by the app from a hook, so it was the one
+   * item of a thread no run could group -- and the one a reload dropped. The owner, 2026-12-01:
+   * "y a des erreurs vision ou retry qui restent bloquées en bas ... pourquoi c'est pas un item
+   * comme les autres ?"
+   */
+  const note = (text: string) => ({ type: "note", prompt: false, text }) as Provisioned<Entry>;
+
+  test("replays as the notice the device drew live, on the run that raised it", () => {
+    const entries = chain([user("q"), runStart({ runId: "r1" }), phase("je regarde"), note("[retry] p/a failed; trying again in 30s."), phase("voila"), runEnd()]);
+    const drawn = show(entries, 1000, [], runFold(entries, false));
+    expect(drawn.map((item) => [item.role, "notice" in item ? item.notice === true : false])).toEqual([
+      ["user", false],
+      ["assistant", false],
+      ["assistant", true],
+      ["assistant", false],
+    ]);
+    expect(textOf(drawn[2]!)).toBe("[retry] p/a failed; trying again in 30s.");
+    // The tag stays in the text: the app's `noticeOf` is what turns it into "Retry".
+    expect(drawn[2]!).toMatchObject({ run: { id: "r1" } });
+  });
+
+  /**
+   * A note is work, not a message: it travels inside the run's fold with the tool cards, and the
+   * fold's header counts it. Kept out of the fold it cut the group in two and stood alone -- the
+   * row that hung at the bottom of the thread.
+   */
+  test("folds with the run instead of cutting it", () => {
+    const entries = chain([
+      user("q"),
+      runStart({ runId: "r1" }),
+      note("[vision] 1 image not attached: m cannot read images."),
+      tool("c1"),
+      tool("c2"),
+      runEnd(),
+    ]);
+    const plan = runFoldPlan(entries, runFold(entries, false));
+    const folded = [...plan.folded];
+    expect(folded).toHaveLength(3);
+    expect(plan.summaries.size).toBe(1);
+  });
+});

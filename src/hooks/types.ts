@@ -390,6 +390,12 @@ export interface HookEventMap {
     sessionId: string;
     /** `[retry] …`, `[quota] …`, `[fallback] …`: the kind is the bracket tag. */
     note: string;
+    /**
+     * The `note` entry the run wrote for it (`RunRecorder.note`). The live frame goes out under
+     * this id so the bubble and the entry are one identity: a page that arrives mid-run carries
+     * the note too, and two ids would draw it twice -- docs/bubble-identity.md.
+     */
+    entryId?: string;
   };
 
   // === MCP LIFECYCLE ===

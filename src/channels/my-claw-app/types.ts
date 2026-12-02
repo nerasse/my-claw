@@ -1668,6 +1668,13 @@ export type MyClawAppHistoryEntry =
        */
       error?: string;
       /**
+       * A statement of the system rather than a reply from the agent: a retry, a spent bar, a model
+       * the run left, a picture it could not read. The live surface draws it on `chat.message` with
+       * the same flag; replayed from the log it is the same row, instead of a note that lived only
+       * until the next reload.
+       */
+      notice?: boolean;
+      /**
        * This bubble is a compaction boundary, and how many turns above it the summary stands for.
        * The summary is stored as a `user` turn because that is the role the prompt needs it in, so
        * without this marker the app draws it as something the owner typed -- a wall of
