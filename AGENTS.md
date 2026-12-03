@@ -313,7 +313,8 @@ src/
 │   ├── invisible.ts       # Invisible-character class, shared -- docs/untrusted-content.md
 │   ├── glob.ts            # `*` matching for flat ids (CDP methods, model ids)
 │   ├── frontmatter.ts     # Flat `key: value` frontmatter, shared by skills/ and agents/
-│   └── lru-map.ts         # LruMap + TtlSet utilities
+│   ├── lru-map.ts         # LruMap + TtlSet utilities
+│   └── stream-body.ts     # The one way a body's reader is let go -- docs/llm-stream-teardown.md
 └── index.ts               # Entry point: config -> skills -> tools -> sessions -> agent -> router -> adapters
 ```
 
