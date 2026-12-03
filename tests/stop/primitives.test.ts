@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { AbortedError, isAbort, rethrowIfAborted } from "../../src/core/aborted.ts";
+import { AbortedError, isAbort, rethrowIfAborted, untilSettledOrStopped } from "../../src/core/aborted.ts";
 import { runRegistry } from "../../src/core/run-registry.ts";
 
 test("isAbort: detects AbortedError, aborted signal, and DOM AbortError", () => {
@@ -37,6 +37,32 @@ test("rethrowIfAborted: throws AbortedError on abort, no-op otherwise", () => {
   assert.throws(() => rethrowIfAborted(undefined, c.signal), AbortedError);
   // no throw
   rethrowIfAborted(new Error("regular"), new AbortController().signal);
+});
+
+test("untilSettledOrStopped: grace 0 abandons a wait that a stop interrupts, before it settles", async () => {
+  // The run-start snapshot is a `git add --all` of the workspace and ran 8 minutes on 10 GB of
+  // video (2026-12-02): the stop's signal was long aborted, the run still sat in the await, and
+  // the owner watched a spinning card for minutes. Grace 0 is the contract that this can never
+  // happen again: the wait loses the race the moment the signal fires, whatever it was on.
+  const c = new AbortController();
+  let settled = false;
+  let release!: (value: string) => void;
+  const work = new Promise<string>((resolve) => {
+    release = (value: string) => {
+      settled = true;
+      resolve(value);
+    };
+  });
+  const stopped = untilSettledOrStopped(work, c.signal, 0);
+  c.abort();
+  await assert.rejects(stopped, AbortedError);
+  assert.equal(settled, false, "the wait is abandoned, not waited out");
+  release("late");
+  await work;
+
+  // The same call with the work settling first resolves with its value, grace or not.
+  const done = await untilSettledOrStopped(Promise.resolve("value"), new AbortController().signal, 0);
+  assert.equal(done, "value");
 });
 
 test("run-registry: startRoot tracks a controller, stop aborts it once", () => {

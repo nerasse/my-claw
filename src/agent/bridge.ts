@@ -1127,7 +1127,11 @@ export class AgentBridge implements AgentBackend {
           }
           // The card is up before the wait: a capture that takes seconds reads as a card that
           // spins, not as a silent hole between the answer and the first tool.
-          await snapshotAtStart;
+          // Grace 0: a stop wins at once. The capture is a `git add --all` of the workspace and
+          // can run for minutes on content it cannot skip (2026-12-02: 8 minutes on 10 GB of
+          // video, the stop held hostage until git exited). No tool has run yet, the capture
+          // keeps writing on its own, and the next run of the turn reuses its file.
+          await untilSettledOrStopped(snapshotAtStart, signal, 0);
           const callStartedAt = Date.now();
           const result = await this.executeTool({
             name: tc.name, args: tc.arguments, message, session, toolCallId: tc.id, signal, agentType: agentToolType, agentBase: agent.base, available: tools,
@@ -1934,7 +1938,11 @@ export class AgentBridge implements AgentBackend {
           // The card is up before the wait, and the tool's own span starts once it can run: a
           // capture that takes seconds reads as a card that spins, not as a silent hole between
           // the answer and the first tool, and the `12 ms` the row ends on is the tool's.
-          await snapshotAtStart;
+          // Grace 0: a stop wins at once (a capture is a `git add --all` of the workspace and
+          // ran 8 minutes on 10 GB of video on 2026-12-02, holding the stop hostage until git
+          // exited). No tool has run yet, the capture keeps writing on its own, and the next
+          // run of the turn reuses its file.
+          await untilSettledOrStopped(snapshotAtStart, signal, 0);
           const toolStartedAt = Date.now();
           void log("info", "tool execution started", {
             ...runLogData(message, session),
