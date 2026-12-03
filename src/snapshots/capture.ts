@@ -97,6 +97,17 @@ function isGitRepo(dir: string): Promise<boolean> {
 }
 
 /**
+ * A path in `info/exclude` is a glob, not a literal: `[`, `*`, `?` and `\` in a filename are
+ * pattern syntax. Measured 2026-12-02: every exclude line written for a torrent directory
+ * named `[ OxTorrent.com ] ...` matched nothing, so `git add --all` hashed 10 GB of video into
+ * the shadow on every capture, died on the file still downloading, and left the run's snapshot
+ * at zero depots with 2.9 GB of orphan blobs behind it.
+ */
+function excludeLine(path: string): string {
+  return `/${path.replace(/[\\[*?]/g, (c) => `\\${c}`)}`;
+}
+
+/**
  * Discovers the git repositories under `root`, depth ≤ DEPOT_MAX_DEPTH, skipping nested depots
  * once one is found (a nested repo is its own depot, not part of the parent's tree). `root`
  * itself is not returned: the caller decides whether it is a depot.
@@ -155,7 +166,7 @@ async function oversizedUntracked(shadowDir: string, workTree: string): Promise<
   for (const name of listed.split("\0")) {
     if (!name) continue;
     const size = await stat(join(workTree, name)).then((s) => s.size).catch(() => 0);
-    if (size > MAX_UNTRACKED_BYTES) out.push(`/${name}`);
+    if (size > MAX_UNTRACKED_BYTES) out.push(excludeLine(name));
   }
   return out;
 }
@@ -201,7 +212,7 @@ async function writeShadowExcludes(shadowDir: string, workTree: string, nested: 
     const size = await stat(join(workTree, name.slice(1))).then((s) => s.size).catch(() => 0);
     if (size > MAX_UNTRACKED_BYTES) kept.push(name);
   }
-  const lines = nested.map((dir) => `/${relative(workTree, dir)}/`);
+  const lines = nested.map((dir) => `${excludeLine(relative(workTree, dir))}/`);
   lines.push(...kept, ...await oversizedUntracked(shadowDir, workTree));
   const body = [...new Set(lines)].sort().join("\n");
   if (existing.trim() === body) return;

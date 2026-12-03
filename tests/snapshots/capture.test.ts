@@ -183,6 +183,34 @@ describe("snapshots: the untracked size cap", () => {
       await rm(shadows, { recursive: true, force: true });
     }
   });
+
+  test("a big untracked file whose name is glob syntax stays out too", async () => {
+    // An exclude line is a glob, not a literal: `[` in a torrent directory name is a bracket
+    // expression. Unescaped, the line matched nothing and `git add --all` hashed 10 GB of video
+    // into the shadow on every capture, dying on the file still downloading (2026-12-02: an
+    // 8-minute capture, a stop held hostage behind it, zero-depot snapshots, 2.9 GB of orphans).
+    const ws = await mkdtemp(join(tmpdir(), "snap-ws8-"));
+    const shadows = await mkdtemp(join(tmpdir(), "snap-sh8-"));
+    try {
+      const dir = join(ws, "[ OxTorrent.com ] S01");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "episode.avi"), Buffer.alloc(3 * 1024 * 1024, 1));
+      await writeFile(join(ws, "note.md"), "kept\n");
+
+      const snap = await captureWorkspace(ws, shadows);
+
+      expect(snap.depots).toHaveLength(1);
+      const shadow = await shadowOf(shadows, ws);
+      const tree = await gitOut(shadow, ws, ["write-tree"]).then((id) => gitOut(shadow, undefined, ["ls-tree", "-r", "--name-only", id.trim()]));
+      expect(tree).toContain("note.md");
+      expect(tree).not.toContain("episode.avi");
+      const excluded = await readFile(join(shadow, "info", "exclude"), "utf8");
+      expect(excluded).toContain("/\\[ OxTorrent.com ] S01/episode.avi");
+    } finally {
+      await rm(ws, { recursive: true, force: true });
+      await rm(shadows, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("snapshots: two captures at once", () => {
