@@ -13,6 +13,7 @@ import {
 } from "./request-repair.ts";
 import { ReasoningSegmenter, type ReasoningSegment } from "./reasoning-segments.ts";
 import { log } from "../utils/logger.ts";
+import { releaseBodyReader } from "../utils/stream-body.ts";
 import { hooks } from "../hooks/index.ts";
 import { openRouterEndpoints, openRouterEndpointLimits } from "./openrouter-endpoints.ts";
 import { cacheDialectOf } from "./cache-policy.ts";
@@ -143,8 +144,7 @@ async function* readChatData(body: ReadableStream<Uint8Array>, config: ResolvedL
     if (buffer.startsWith("data:")) yield buffer.slice(5).trim();
   } finally {
     // A terminal frame settles the reply even if the provider is slow to close the socket.
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
+    releaseBodyReader(reader);
     if (capture) await capture.save();
   }
 }

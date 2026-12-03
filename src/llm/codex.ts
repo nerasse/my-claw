@@ -3,6 +3,7 @@ import type { ReasoningSink } from "../agent/backend.ts";
 import { AbortedError, sleep } from "../core/aborted.ts";
 import { isRetryableStatus, retryDelayMs, parseRetryAfterMs, wallAhead } from "./retry.ts";
 import { log } from "../utils/logger.ts";
+import { releaseBodyReader } from "../utils/stream-body.ts";
 import { getCodexAccessToken, CODEX_BASE_URL } from "./codex-auth.ts";
 import { ReasoningSegmenter } from "./reasoning-segments.ts";
 import type { ChatMessage, LlmResponse, LlmUsage, ReasoningItem, ToolCall } from "./provider.ts";
@@ -338,7 +339,7 @@ async function* readLines(body: ReadableStream<Uint8Array>): AsyncIterable<strin
     }
     if (buffer.trim()) yield buffer;
   } finally {
-    reader.releaseLock();
+    releaseBodyReader(reader);
   }
 }
 

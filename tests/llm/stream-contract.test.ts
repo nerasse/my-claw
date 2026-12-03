@@ -73,7 +73,10 @@ test("DONE settles an open stream, preserving late usage but ignoring anything a
     expect(reply.content).toBe("Done.");
     expect(reply.usage?.completionTokens).toBe(2);
     expect(cancelled).toBe(true);
-    expect(body.locked).toBe(false);
+    // Cancel is the whole teardown: the body is read once and dropped, so the lock is never wanted
+    // back and never released (docs/llm-stream-teardown.md). A `releaseLock` here was the line that
+    // killed seven runs with a native TypeError raised from inside the binding.
+    expect(body.locked).toBe(true);
   } finally {
     closed.resolve();
     mock.restore();

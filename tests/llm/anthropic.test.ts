@@ -505,3 +505,26 @@ test("an unrecognised type is transient by default", async () => {
   assert.ok(err instanceof AnthropicStreamError);
   assert.equal(err.retryable, true);
 });
+
+test("a body whose releaseLock throws still yields the answer", async () => {
+  // docs/llm-stream-teardown.md: the release used to run in readLines' finally, where the native
+  // TypeError it can raise replaced the stream's own outcome and ended the run.
+  const encoder = new TextEncoder();
+  const queued = [
+    { type: "message_start", message: { usage: { input_tokens: 4 } } },
+    { type: "content_block_delta", delta: { type: "text_delta", text: "bonjour" } },
+  ].map((event) => encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+  const reader = {
+    async read() {
+      const value = queued.shift();
+      return value ? { done: false, value } : { done: true, value: undefined };
+    },
+    cancel: () => Promise.reject(new Error("the connection is already gone")),
+    releaseLock: () => {
+      throw new TypeError("undefined is not a function");
+    },
+  };
+  const body = { getReader: () => reader } as unknown as ReadableStream<Uint8Array>;
+  const result = await processStream(body, undefined, undefined);
+  assert.equal(result.content, "bonjour");
+});

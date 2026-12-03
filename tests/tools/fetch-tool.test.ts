@@ -478,3 +478,33 @@ test("fetch: the dead-URL memo is a GET's memory, and a 5xx is not a dead end", 
     flaky.restore();
   }
 });
+
+test("fetch: a body that throws on releaseLock still returns its text", async () => {
+  // docs/llm-stream-teardown.md: the release is the one call in a body's teardown that the runtime
+  // can throw from inside its binding; it must not decide the tool's outcome.
+  const queued = [new TextEncoder().encode("ok body")];
+  const reader = {
+    async read() {
+      const value = queued.shift();
+      return value ? { done: false, value } : { done: true, value: undefined };
+    },
+    cancel: () => Promise.reject(new Error("the connection is already gone")),
+    releaseLock: () => {
+      throw new TypeError("undefined is not a function");
+    },
+  };
+  const mock = mockFetch(async () => ({
+    ok: true,
+    status: 200,
+    url: "https://example.com/",
+    headers: new Headers({ "content-type": "text/plain" }),
+    body: { getReader: () => reader },
+  }) as unknown as Response);
+  try {
+    const result = await fetchTool.execute({ url: "https://example.com" });
+    assert.equal(result.success, true);
+    assert.equal(result.output, "ok body");
+  } finally {
+    mock.restore();
+  }
+});

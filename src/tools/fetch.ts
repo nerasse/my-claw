@@ -2,6 +2,7 @@ import { type Tool, type ToolResult, num, str, strOpt } from "./types.ts";
 import { formatError } from "../utils/errors.ts";
 import { rethrowIfAborted } from "../core/aborted.ts";
 import { requestWall, type RequestWall } from "../utils/deadline.ts";
+import { releaseBodyReader } from "../utils/stream-body.ts";
 import { hooks } from "../hooks/index.ts";
 
 // A raw HTML page (scripts, styles, inline CSS) can be hundreds of KB of noise that the
@@ -29,14 +30,11 @@ async function readCapped(response: Response): Promise<string> {
       if (value) {
         chunks.push(value);
         total += value.byteLength;
-        if (total >= MAX_FETCH_BYTES) {
-          await reader.cancel().catch(() => undefined);
-          break;
-        }
+        if (total >= MAX_FETCH_BYTES) break;
       }
     }
   } finally {
-    reader.releaseLock?.();
+    releaseBodyReader(reader);
   }
   const merged = new Uint8Array(total);
   let offset = 0;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { IntegrityVerifier } from "./integrity";
 import type { RelayStore } from "./storage";
 import type { APNsPublisher, AttestedKey } from "./types";
+import { releaseBodyReader } from "../utils/stream-body.ts";
 
 const keyIdSchema = z.string().length(44).refine(value => Buffer.from(value, "base64").length === 32 &&
   Buffer.from(value, "base64").toString("base64") === value);
@@ -169,6 +170,6 @@ async function readBody(request: Request, limit: number): Promise<Buffer> {
       if (length > limit) { await reader.cancel(); throw new HTTPFailure(413, "payload_too_large"); }
       chunks.push(result.value);
     }
-  } finally { reader.releaseLock(); }
+  } finally { releaseBodyReader(reader); }
   return Buffer.concat(chunks);
 }

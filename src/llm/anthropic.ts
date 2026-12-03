@@ -4,6 +4,7 @@ import type { ReasoningSink } from "../agent/backend.ts";
 import { AbortedError, sleep } from "../core/aborted.ts";
 import { isRetryableStatus, retryDelayMs, parseRetryAfterMs, wallAhead } from "./retry.ts";
 import { log } from "../utils/logger.ts";
+import { releaseBodyReader } from "../utils/stream-body.ts";
 import { anthropicAuthHeaders } from "./anthropic-auth.ts";
 import { claudeRelease, claudeUserAgent } from "./anthropic-release.ts";
 import { checkCircuitBreaker, recordCircuitFailure, recordCircuitSuccess, countsTowardBreaker } from "./provider.ts";
@@ -573,7 +574,7 @@ async function* readLines(body: ReadableStream<Uint8Array>): AsyncIterable<strin
     }
     if (buffer.trim()) yield buffer;
   } finally {
-    reader.releaseLock();
+    releaseBodyReader(reader);
   }
 }
 
