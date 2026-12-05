@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { withRunContext, withChildRunContext, currentRunId, currentRun, setRunSession } from "../../src/utils/run-context.ts";
+import { withRunContext, withNewRunContext, withChildRunContext, currentRunId, currentRun, setRunSession, setRunBubbles, takeRunBubbles } from "../../src/utils/run-context.ts";
 
 test("a run id is visible from anywhere inside the run, including after an await", async () => {
   expect(currentRunId()).toBeUndefined();
@@ -103,5 +103,50 @@ test("a child context outside any run is a root of its own", async () => {
   await withChildRunContext(async () => {
     expect(currentRunId()).toMatch(/^[0-9a-f]{8}$/);
     expect(currentRun()!.rootRunId).toBe(currentRunId()!);
+  });
+});
+
+test("a forced-open context is its own inside another run, and the surrounding run is intact after it", async () => {
+  // One inbound turn, one context: a turn the server delivers itself (a sub-agent's answer handed
+  // back, a job's report) is dispatched from inside the flow of the run that produced it, and
+  // plain reuse hands that run's context to the delivered turn -- a foreign run id on its log
+  // lines, and worse: its bubble sink lands in the same map as the run in flight and overwrites
+  // the entry the run's recorder is reading (docs/bubble-identity.md). The delivered turn's
+  // answers doubled on screen while the log held them once (owner, 2026-12-05, thread d692c883).
+  const seen: Array<string | undefined> = [];
+  await withRunContext({ platform: "my-claw-app" }, async () => {
+    const parent = currentRunId();
+    await withNewRunContext({ platform: "my-claw-app" }, async () => {
+      seen.push(currentRunId());
+      // Plain reuse inside the delivered turn still holds: the router re-entering must not fork
+      // a second id for one turn.
+      await withRunContext({ platform: "my-claw-app" }, async () => {
+        seen.push(currentRunId());
+      });
+    });
+    seen.push(currentRunId());
+    expect(parent).toBeDefined();
+  });
+
+  expect(seen[0]).toBe(seen[1]);
+  expect(seen[0]).not.toBe(seen[2]);
+});
+
+test("a sink registered in a forced-open context is invisible to the surrounding run", async () => {
+  const session = "my-claw-app/thread/neras/activities";
+  const sinkOf = (ids: string[]) => {
+    let held = ids;
+    return { take: () => { const out = held; held = []; return out; }, errorBubble: () => undefined };
+  };
+  await withRunContext({ platform: "my-claw-app" }, async () => {
+    setRunBubbles(session, sinkOf(["run-bubble"]));
+    await withNewRunContext({ platform: "my-claw-app" }, async () => {
+      // The delivered turn's own sink, which never paints: the turn is parked in a mailbox.
+      setRunBubbles(session, sinkOf([]));
+      expect(takeRunBubbles(session)).toEqual([]);
+    });
+    // The run in flight keeps its bubbles: without the forced context, the entry above replaced
+    // this one and the run's next take came back empty-handed.
+    expect(takeRunBubbles(session)).toEqual(["run-bubble"]);
   });
 });

@@ -81,6 +81,24 @@ export function withRunContext<T>(init: Omit<RunContext, "runId" | "rootRunId"> 
 }
 
 /**
+ * Opens a run context that is its own even when one is already open.
+ *
+ * One inbound turn, one context. A turn the server delivers itself -- a sub-agent's answer
+ * handed back to the conversation that launched it, a job's report -- is dispatched from inside
+ * the flow of the run that produced it, and plain reuse hands that run's context to the
+ * delivered turn. The foreign run id on every log line is the small half: the bubble sink the
+ * delivered turn registers lands in the same map as the run in flight and overwrites the entry
+ * the run's recorder reads (docs/bubble-identity.md), so every phase the run records from there
+ * on mints an id of its own and the app, which holds the streamed bubble under the old one, draws
+ * the same answer twice -- the end-of-run messages doubled while the log held them once
+ * (owner, 2026-12-05, thread d692c883).
+ */
+export function withNewRunContext<T>(init: Omit<RunContext, "runId" | "rootRunId"> & { runId?: string }, fn: () => Promise<T>): Promise<T> {
+  const runId = init.runId ?? newRunId();
+  return storage.run({ ...init, runId, rootRunId: runId }, fn);
+}
+
+/**
  * A run of its own inside the run in flight: what a sub-agent gets. Everything else is inherited,
  * the bubble sinks included (the same map, since the parent registers its child's sink before the
  * child reads it). Outside any run it opens a root, so a caller never has to know which it is in.

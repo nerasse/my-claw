@@ -19,6 +19,7 @@ import type {
 import type { MyClawAppChannelConfig } from "../../core/config.ts";
 import { readAppVersion } from "../../core/diagnostics.ts";
 import { runRegistry } from "../../core/run-registry.ts";
+import { withNewRunContext } from "../../utils/run-context.ts";
 import type { StopOutcome } from "../../core/stop.ts";
 import { myClawAppLog } from "../../utils/logger.ts";
 import { ALWAYS_PER_INVOCATION } from "../../agent/approvals.ts";
@@ -988,6 +989,22 @@ export class MyClawAppAdapter implements ChannelAdapter {
 
   onMessage(handler: (msg: UnifiedMessage) => Promise<void>): void {
     this.messageHandler = handler;
+  }
+
+  /**
+   * Every turn enters the channel as a run of its own, whatever flow dispatched it.
+   *
+   * A turn the server delivers itself -- a sub-agent's answer handed back, a job's report, a
+   * Continue -- is dispatched from inside the flow of the run that produced it, and without
+   * this the delivered turn inherits that run's context: its log lines carry a foreign run id,
+   * and the bubble sink it registers overwrites the entry the run in flight is about to read,
+   * which is what doubled the run's answers on screen while the log held them once
+   * (utils/run-context.ts, `withNewRunContext`; owner, 2026-12-05).
+   */
+  private dispatchTurn(msg: UnifiedMessage, failed: (err: unknown) => void): void {
+    void withNewRunContext({ platform: "my-claw-app" }, async () => {
+      await this.messageHandler?.(msg);
+    }).catch(failed);
   }
 
   /** Injected by the entry point: the adapter has no view of the global config or the runtime. */
@@ -2967,7 +2984,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
     // screen: a stream whose parent is missing draws its bubble at the end of the thread.
     this.echoUserMessage(ws, threadId, frame, text, echoed, location);
 
-    void this.messageHandler({
+    this.dispatchTurn({
       id: frame.id,
       platform: "my-claw-app",
       userId: owner,
@@ -2981,7 +2998,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
       threadId,
       sessionScope: "per-user",
       raw: frame,
-    }).catch((err) => {
+    }, (err) => {
       void myClawAppLog("error", "message handling failed", { owner, error: String(err) });
     });
   }
@@ -3006,7 +3023,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
     // Every window, sender included: no device drew this one, so there is no bubble to avoid
     // duplicating -- the opposite of `echoUserMessage`.
     this.broadcast(owner, { type: "chat.user", threadId: safe, id, text, ts });
-    void this.messageHandler({
+    this.dispatchTurn({
       id,
       platform: "my-claw-app",
       userId: owner,
@@ -3019,7 +3036,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
       threadId: safe,
       sessionScope: "per-user",
       raw: { type: "chat.send", id, threadId: safe },
-    }).catch((err) => {
+    }, (err) => {
       void myClawAppLog("error", "delivered turn failed", { owner, threadId: safe, error: String(err) });
     });
     return true;
@@ -3055,7 +3072,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
       status: from.status === "error" || from.status === "stopped" ? from.status : "complete",
       ...(from.kind === "job" ? { kind: "job" as const } : {}),
     });
-    void this.messageHandler({
+    this.dispatchTurn({
       id,
       platform: "my-claw-app",
       userId: owner,
@@ -3069,7 +3086,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
       sessionScope: "per-user",
       from,
       raw: { type: "subagent.return", id, threadId: safe },
-    }).catch((err) => {
+    }, (err) => {
       void myClawAppLog("error", "sub-agent return failed", { owner, threadId: safe, error: String(err) });
     });
     return true;
@@ -3466,7 +3483,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
     if (!state.ok) return { ok: false, reason: state.reason };
     if (!this.messageHandler) return { ok: false, reason: "Continue is not available." };
     const id = `continue-${crypto.randomUUID()}`;
-    void this.messageHandler({
+    this.dispatchTurn({
       id,
       platform: "my-claw-app",
       userId: owner,
@@ -3481,7 +3498,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
       resume: true,
       // Carried like a send's: the sub-agent path reads the parent thread from it.
       raw: { type: "chat.continue", id, threadId, ...(parentThreadId ? { parentThreadId } : {}) },
-    }).catch((err) => {
+    }, (err) => {
       void myClawAppLog("error", "continue failed", { owner, threadId, error: String(err) });
     });
     return { ok: true };

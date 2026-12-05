@@ -94,8 +94,16 @@ message twice until a reload (owner, 2026-11-18, CubeFlow Desk 2).
 The recorder reports it, once per call, when a sink exists for the session and a phase carries
 words no bubble was claimed for (`lostBubblePairing`, level `warn`, message "phase recorded with no
 bubble to pair it with"). Nothing else could: an empty take is not observable from the entries.
-The path that loses the ids is not known yet; this line is what will name it, and the app's rule
-matched on the words is what keeps the screen right until then.
+
+The path that lost the ids was found on 2026-12-05: a turn the server delivers itself (a
+sub-agent's answer handed back, a job's report) is dispatched from inside the flow of the run that
+produced it, and the delivered turn inherited that run's context -- so the sink it registered at
+ingress overwrote the entry the run in flight was reading, and every phase the run recorded after
+that minted an id of its own while the app held the streamed bubble under the old one: the
+end-of-run answers doubled on screen while the log held them once (thread d692c883, the warning
+fired three times in one run and hundreds across the install). One inbound turn now opens a run
+context of its own at the adapter's dispatch (`withNewRunContext`), and the warning is back to
+meaning what it says.
 
 ## A failure is a bubble too
 
