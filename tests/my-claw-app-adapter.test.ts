@@ -1288,6 +1288,33 @@ describe("MyClawAppAdapter", () => {
   });
 
   /**
+   * A drawing is a web document too: a plotting library puts its colours in a `<style>` block and
+   * its shading in filters, and the app draws it in the same engine as a page. Same two fences,
+   * same switch.
+   */
+  test("a drawing asked to render gets the same policy as a page", async () => {
+    const tmpDir = join(MY_CLAW_DIR, "tmp");
+    await mkdir(tmpDir, { recursive: true });
+    const drawing = join(tmpDir, `chart-${Date.now()}.svg`);
+    await writeFile(
+      drawing,
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>.bar{fill:#c00}</style><rect class="bar" width="10" height="10"/></svg>',
+    );
+
+    await adapter.send(DEVICE_ID, { text: "chart", attachments: [{ type: "file", path: drawing }] });
+    const frame = (await nextFrame(client)) as { attachments: Array<{ id: string; kind?: string }> };
+    assert.equal(frame.attachments[0]!.kind, "svg");
+    const id = frame.attachments[0]!.id;
+    const raw = await fetch(`http://127.0.0.1:${adapter.port}/media/${id}?device=${DEVICE_ID}&token=${TOKEN}`);
+    const rendered = await fetch(`http://127.0.0.1:${adapter.port}/media/${id}?device=${DEVICE_ID}&token=${TOKEN}&view=render`);
+
+    assert.equal(raw.headers.get("content-type"), "image/svg+xml");
+    assert.match(raw.headers.get("content-security-policy")!, /^default-src 'none'/);
+    assert.match(rendered.headers.get("content-security-policy")!, /script-src 'unsafe-inline'/);
+    assert.equal(rendered.headers.get("content-security-policy")!.includes("'self'"), false);
+  });
+
+  /**
    * What the app cannot decode travels as something it can: the text of a document, the entry
    * list of an archive. Both are read out of the bytes, and the file itself is untouched --
    * Download still hands over the document.

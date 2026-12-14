@@ -166,8 +166,7 @@ export async function serveMedia(d: MyClawAppFilesDeps, id: string, owner: strin
     headers["Content-Disposition"] = "inline";
   }
   if (mimeType === "text/html" || mimeType === "image/svg+xml" || mimeType === "application/xhtml+xml") {
-    headers["Content-Security-Policy"] =
-      mimeType === "image/svg+xml" || view !== "render" ? PAGE_PREVIEW_CSP : PAGE_RENDER_CSP;
+    headers["Content-Security-Policy"] = view === "render" ? PAGE_RENDER_CSP : PAGE_PREVIEW_CSP;
   }
 
   const file = Bun.file(path);
@@ -196,6 +195,9 @@ const PAGE_PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src
 /**
  * The CSP of `?view=render`, what the app's own preview asks for (owner, 2026-12-14: a generated
  * page has to render like an artifact, scripts and all, the way a Claude or a Codex canvas does).
+ * A drawing gets the same policy: an SVG that styles itself with a `<style>` block or a filter is
+ * the ordinary output of a plotting library, and the strict preview policy is not what should
+ * decide whether it draws.
  *
  * The whole document the app draws is one HTML file, so the policy is about where its scripts may
  * reach: anywhere on the internet (a chart from a CDN is the ordinary shape of a generated

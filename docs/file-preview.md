@@ -19,6 +19,10 @@ an Office document, or an image the phone does not natively decode (bmp, tiff, a
   CodeMirror editor already uses. No server dependency.
 - **SVG and HTML**: a sandboxed preview with JavaScript disabled, both. `react-native-svg` renders
   the SVG natively; a strict-CSP WebView renders the HTML. The coloured source stays one tap away.
+  **Superseded 2026-12-14 for the drawing**: a plotting library writes its colours into a `<style>`
+  block and its shading into filters, and the native SVG view only ever covered a subset of that,
+  so a generated SVG came out blank or half-drawn. A drawing is a web document, so it now opens in
+  the same WebView as a page -- and `SvgViewer` is gone. One engine, one rule.
 - **HTML rendered, not fenced** (owner, 2026-12-14): a generated page is an artifact -- it renders
   as itself, scripts and all, the way a Claude or a Codex canvas does. The preview asks the server
   for `?view=render`, a response whose CSP allows the whole internet and refuses `'self'` on every
@@ -87,12 +91,12 @@ Two facts worth writing down, because both are counter-intuitive and both are te
 
 | kind | viewer | brick |
 |---|---|---|
-| image, svg | image viewer | RN `Image`, `react-native-svg` |
+| image | image viewer | RN `Image` |
 | markdown | document reader | `DocumentMarkdown` (exists) |
 | code, text, json | CodeMirror, read-only | the editor page (exists) |
 | csv | table | `core/delimited.ts` + `CsvTable` |
 | pdf | pdf.js | `react-native-webview` + `assets/pdfviewer` |
-| html | sandboxed WebView, scripts on, `?view=render` | `react-native-webview`, the server's render CSP |
+| html, htm, xhtml, svg | sandboxed WebView, scripts on, `?view=render` | `react-native-webview`, the server's render CSP |
 | archive | entry list | server (`utils/archive.ts`) |
 | office | extracted text | server (`utils/office-text.ts`) |
 | audio, video | the existing players | exists |
@@ -114,10 +118,10 @@ the gap, and it adds no new technology.
    no listing pays for a read it does not need.
 3. **Announced thresholds.** A text file is truncated past a size and says so; no WebView opens
    above its limit; a large image gets a thumbnail.
-4. **Sandbox.** SVG renders without JavaScript and without network access, and the existing
-   `isDangerousHtml` stays in its path. An HTML preview runs the page but cannot be a way to run
-   something *as* the owner: the render view's CSP refuses `'self'` everywhere, the frame is an
-   opaque origin, and a raw open of the same URL still runs nothing.
+4. **Sandbox.** A web preview runs the page but cannot be a way to run something *as* the owner:
+   the render view's CSP refuses `'self'` everywhere, the frame is an opaque origin, and a raw open
+   of the same URL still runs nothing. The `isDangerousHtml` path stays out of the preview: what
+   the engine runs is the file the owner asked to see, in a stage of its own.
 5. **The download card is not a failure, it is the floor.** Every kind has a way out.
 
 ## Where this stands
@@ -128,8 +132,9 @@ the gap, and it adds no new technology.
     `default-src 'none'` CSP on a page or a drawing, and CORS on the read (a page loaded from the
     app's assets has the origin `null`, and its own fetch is cross-origin).
   - The app routes on it (`viewerFor`), and every viewer exists: markdown rendered, plain text as
-    it is, every code language coloured in a read-only CodeMirror, an SVG drawn natively, a PDF
-    through a bundled pdf.js page, and a web page as a sandboxed preview with no scripts.
+    it is, every code language coloured in a read-only CodeMirror, a PDF through a bundled pdf.js
+    page, and every web document -- page, old `.htm`, XHTML, drawing -- as a sandboxed WebView over
+    the render view, scripts on, source one toggle away.
   - The conversions the app cannot do, all server-side and all without a new dependency: an
     exotic image to PNG (ffmpeg), a document to its text, an archive to its entry list
     (`utils/archive.ts` reads a ZIP's own directory, `utils/office-text.ts` walks its XML parts).
