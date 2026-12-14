@@ -318,6 +318,10 @@ import {
 } from "./node-handlers.ts";
 import {
   handleUpload,
+  handleUploadChunk,
+  handleUploadComplete,
+  handleUploadInit,
+  handleUploadState,
   registerMedia,
   serveMedia,
   serveSkill,
@@ -1569,6 +1573,33 @@ export class MyClawAppAdapter implements ChannelAdapter {
       const deviceId = this.authenticate(req, url);
       if (!deviceId) return new Response("Unauthorized", { status: 401 });
       return handleUpload(this.filesDeps(), ownerFor(this.config, deviceId), req);
+    }
+
+    // The resumable transfer's four steps, same auth and owner as the one-shot POST above
+    // (docs/resumable-upload.md). Matched before the `/media/` read routes, which would
+    // otherwise read `upload/...` as a media id.
+    if (url.pathname === "/media/upload/init" && req.method === "POST") {
+      const deviceId = this.authenticate(req, url);
+      if (!deviceId) return new Response("Unauthorized", { status: 401 });
+      return handleUploadInit(this.filesDeps(), ownerFor(this.config, deviceId), req);
+    }
+
+    if (url.pathname === "/media/upload/state" && req.method === "GET") {
+      const deviceId = this.authenticate(req, url);
+      if (!deviceId) return new Response("Unauthorized", { status: 401 });
+      return handleUploadState(ownerFor(this.config, deviceId), url.searchParams.get("upload") ?? "");
+    }
+
+    if (url.pathname === "/media/upload/chunk" && req.method === "POST") {
+      const deviceId = this.authenticate(req, url);
+      if (!deviceId) return new Response("Unauthorized", { status: 401 });
+      return handleUploadChunk(this.filesDeps(), ownerFor(this.config, deviceId), req);
+    }
+
+    if (url.pathname === "/media/upload/complete" && req.method === "POST") {
+      const deviceId = this.authenticate(req, url);
+      if (!deviceId) return new Response("Unauthorized", { status: 401 });
+      return handleUploadComplete(this.filesDeps(), ownerFor(this.config, deviceId), req);
     }
 
     // The PDF page fetches its document itself, and a Range header is not CORS-safelisted: the

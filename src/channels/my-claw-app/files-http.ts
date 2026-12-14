@@ -7,6 +7,16 @@ import { extractOfficeText } from "../../utils/office-text.ts";
 import { EXOTIC_IMAGE_MIME, imageToPng } from "../../media/image-format.ts";
 import { myClawAppLog } from "../../utils/logger.ts";
 import { thumbPathFor, type SessionFileStore } from "./files.ts";
+import {
+  completeStaged,
+  initStaged,
+  putChunk,
+  readStaged,
+  stagingClaimError,
+  stagedState,
+  validUploadId,
+  type StagedUpload,
+} from "./upload-staging.ts";
 import { sanitizeThreadId } from "./sessions.ts";
 import type { MyClawAppSkillsController } from "./controllers.ts";
 import type { MyClawAppAttachmentMeta, MyClawAppAttachmentRef } from "./types.ts";
@@ -315,6 +325,101 @@ export async function handleUpload(d: MyClawAppFilesDeps, owner: string, req: Re
     await myClawAppLog("warn", "upload failed", { owner, threadId: safeThread, filename, reason });
     return new Response(reason, { status: 400 });
   }
+}
+
+/**
+ * The resumable upload's four HTTP steps -- docs/resumable-upload.md. One shape for every answer:
+ * a step either succeeds with the state the client plans around, or fails with the reason it
+ * can act on. The auth and the owner are the adapter's, exactly as for `POST /media`.
+ */
+
+export async function handleUploadInit(d: MyClawAppFilesDeps, owner: string, req: Request): Promise<Response> {
+  const uploadId = req.headers.get("x-upload-id")?.trim() ?? "";
+  const threadId = req.headers.get("x-thread-id")?.trim() || "default";
+  const filename = decodeUploadName(req.headers.get("x-filename"));
+  const claim = {
+    totalSize: Number(req.headers.get("x-total-size")),
+    chunkSize: Number(req.headers.get("x-chunk-size")),
+    chunkCount: Number(req.headers.get("x-chunk-count")),
+    totalHash: req.headers.get("x-total-hash")?.trim() ?? "",
+  };
+  const safeThread = sanitizeThreadId(threadId);
+  if (!validUploadId(uploadId) || !safeThread) {
+    return new Response("Bad Request", { status: 400 });
+  }
+  const claimError = stagingClaimError(claim);
+  if (claimError) {
+    await myClawAppLog("warn", "resumable upload init rejected", { owner, uploadId, reason: claimError });
+    return new Response(claimError, { status: 400 });
+  }
+  if (claim.totalSize > d.files.warnSizeBytes) {
+    await myClawAppLog("warn", "large upload", { owner, threadId: safeThread, declared: claim.totalSize, threshold: d.files.warnSizeBytes, resumable: true });
+  }
+  const meta: StagedUpload = {
+    threadId: safeThread,
+    filename,
+    totalSize: claim.totalSize,
+    totalHash: claim.totalHash,
+    chunkSize: claim.chunkSize,
+    chunkCount: claim.chunkCount,
+    createdAt: Date.now(),
+  };
+  await initStaged(owner, uploadId, meta);
+  const state = (await stagedState(owner, uploadId))!;
+  return Response.json({ ok: true, ...state });
+}
+
+export async function handleUploadState(owner: string, uploadId: string): Promise<Response> {
+  if (!validUploadId(uploadId)) return new Response("Bad Request", { status: 400 });
+  const state = await stagedState(owner, uploadId);
+  if (!state) return new Response("Unknown upload", { status: 404 });
+  return Response.json({ ok: true, ...state });
+}
+
+export async function handleUploadChunk(d: MyClawAppFilesDeps, owner: string, req: Request): Promise<Response> {
+  const uploadId = req.headers.get("x-upload-id")?.trim() ?? "";
+  const index = Number(req.headers.get("x-chunk-index"));
+  const claimedHash = req.headers.get("x-chunk-hash")?.trim() ?? "";
+  if (!validUploadId(uploadId) || !Number.isInteger(index) || index < 0) {
+    return new Response("Bad Request", { status: 400 });
+  }
+  const meta = await readStaged(owner, uploadId);
+  if (!meta) return new Response("Unknown upload", { status: 404 });
+  if (index >= meta.chunkCount) return new Response("Chunk index out of range", { status: 400 });
+  // One chunk is bounded by the claim the client init'd with: a body that outgrows it is a
+  // client off its own map, and writing it would break the reassembled size check anyway.
+  let received = 0;
+  const body = req.body;
+  const bounded: ReadableStream<Uint8Array> | null = body
+    ? body.pipeThrough(
+        new TransformStream({
+          transform(chunk, controller) {
+            received += chunk.byteLength;
+            if (received > meta.chunkSize) throw new Error("chunk larger than the declared chunk size");
+            controller.enqueue(chunk);
+          },
+        }),
+      )
+    : null;
+  const result = await putChunk(owner, uploadId, index, claimedHash, bounded);
+  if (!result.ok) {
+    await myClawAppLog("warn", "chunk rejected", { owner, uploadId, index, reason: result.reason });
+    return new Response(result.reason, { status: 400 });
+  }
+  return Response.json({ ok: true, index });
+}
+
+export async function handleUploadComplete(d: MyClawAppFilesDeps, owner: string, req: Request): Promise<Response> {
+  const uploadId = req.headers.get("x-upload-id")?.trim() ?? "";
+  if (!validUploadId(uploadId)) return new Response("Bad Request", { status: 400 });
+  const result = await completeStaged(owner, uploadId, d.files);
+  if (!result.ok) {
+    await myClawAppLog("warn", "resumable upload complete refused", { owner, uploadId, status: result.status, reason: result.reason });
+    return new Response(result.reason, { status: result.status });
+  }
+  const file = result.file;
+  await myClawAppLog("info", "file uploaded", { owner, uploadId, id: file.id, size: file.sizeBytes, resumable: true });
+  return Response.json({ id: file.id, kind: file.kind, type: file.type, filename: file.filename, mimeType: file.mimeType, sizeBytes: file.sizeBytes });
 }
 
 /**

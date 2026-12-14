@@ -210,6 +210,7 @@ reachable by tailnet name, LAN name and raw IP without a list to maintain. The a
 | Path | Auth | Behaviour |
 | --- | --- | --- |
 | `/media`, `/media/*`, `/skills`, `/health`, `/my-claw-app` | token or cookie | unchanged |
+| `/media/upload/init`, `/media/upload/state`, `/media/upload/chunk`, `/media/upload/complete` | token or cookie | the resumable transfer, `docs/resumable-upload.md` |
 | `/pair`, `/pair/*` | none | the pairing shell, the only public surface |
 | `/my-claw-app/pair` | none | pairing socket, `docs/web-pairing.md` |
 | `/my-claw-app/session` | one-time grant | `POST`, exchanges a grant for the cookie |
