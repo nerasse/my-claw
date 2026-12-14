@@ -399,7 +399,7 @@ class FakeSessionStore {
     entry.title = title.trim() || "(new conversation)";
   }
 
-  folderList: Array<{ id: string; name: string; rank: number; workspace?: string }> = [];
+  folderList: Array<{ id: string; name: string; rank: number; workspace?: string; archivedAt?: string }> = [];
   private folderSeq = 0;
 
   async folders(_owner: string): Promise<Array<{ id: string; name: string; rank: number; workspace?: string }>> {
@@ -455,6 +455,24 @@ class FakeSessionStore {
     }
     if (!this.folderList.some((folder) => folder.id === folderId)) throw new Error("folder not found");
     entry.folderId = folderId;
+  }
+
+  async archiveFolder(_owner: string, folderId: string): Promise<void> {
+    const folder = this.folderList.find((entry) => entry.id === folderId);
+    if (!folder) throw new Error("folder not found");
+    folder.archivedAt = new Date().toISOString();
+    for (const summary of this.summaries) {
+      if (summary.folderId === folderId) summary.archived = true;
+    }
+  }
+
+  async unarchiveFolder(_owner: string, folderId: string): Promise<void> {
+    const folder = this.folderList.find((entry) => entry.id === folderId);
+    if (!folder) throw new Error("folder not found");
+    delete folder.archivedAt;
+    for (const summary of this.summaries) {
+      if (summary.folderId === folderId) delete summary.archived;
+    }
   }
 
   drafts = new Map<string, string>();
@@ -1237,6 +1255,36 @@ describe("MyClawAppAdapter", () => {
 
     assert.equal(served.headers.get("content-type"), "text/html");
     assert.equal(served.headers.get("content-security-policy"), "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+  });
+
+  /**
+   * `?view=render` is what the app's own preview asks for: the page renders as itself, scripts
+   * and all, the way a generated report deserves. The fence moves from "run nothing" to "reach
+   * anywhere but here": every directive of PAGE_RENDER_CSP refuses 'self', so the page's code
+   * can never speak for the owner -- the point of the test below is that the two policies are
+   * what they claim, not that a script has been executed.
+   */
+  test("a page asked to render runs, and can never reach back here", async () => {
+    const tmpDir = join(MY_CLAW_DIR, "tmp");
+    await mkdir(tmpDir, { recursive: true });
+    const page = join(tmpDir, `render-${Date.now()}.html`);
+    await writeFile(page, '<!doctype html><html><body><script>document.title = "ran"</script>hi</body></html>');
+
+    await adapter.send(DEVICE_ID, { text: "page", attachments: [{ type: "file", path: page }] });
+    const frame = (await nextFrame(client)) as { attachments: Array<{ id: string }> };
+    const id = frame.attachments[0]!.id;
+    const raw = await fetch(`http://127.0.0.1:${adapter.port}/media/${id}?device=${DEVICE_ID}&token=${TOKEN}`);
+    const rendered = await fetch(`http://127.0.0.1:${adapter.port}/media/${id}?device=${DEVICE_ID}&token=${TOKEN}&view=render`);
+
+    const previewCsp = raw.headers.get("content-security-policy")!;
+    const renderCsp = rendered.headers.get("content-security-policy")!;
+    assert.equal(raw.headers.get("content-disposition"), rendered.headers.get("content-disposition"));
+    assert.match(previewCsp, /^default-src 'none'/);
+    assert.equal(previewCsp.includes("script-src"), false, "a raw page runs nothing");
+    assert.match(renderCsp, /script-src 'unsafe-inline'/);
+    assert.equal(renderCsp.includes("'self'"), false, "a rendered page never reaches this origin");
+    assert.equal(renderCsp.includes("connect-src https: http: ws: wss:"), true);
+    assert.equal(await rendered.text(), await Bun.file(page).text(), "the bytes are the file, only the fence differs");
   });
 
   /**
@@ -2917,6 +2965,43 @@ describe("MyClawAppAdapter", () => {
     client.ws.send(JSON.stringify({ type: "session.delete", threadId: "a" }));
     await nextFrame(client);
     assert.deepEqual(store.removed, ["a"]);
+  });
+
+  test("folder.archive files the folder and its conversations away, folder.unarchive brings them back", async () => {
+    store.summaries = [
+      { threadId: "a", title: "Infra", messageCount: 2, createdAt: "c", lastActiveAt: "l", lastMessageAt: "l" },
+      { threadId: "b", title: "Courses", messageCount: 1, createdAt: "c", lastActiveAt: "l", lastMessageAt: "l" },
+    ];
+    client.ws.send(JSON.stringify({ type: "folder.create", name: "CubeFlow" }));
+    const created = (await nextFrame(client)) as { folders: Array<{ id: string }> };
+    const folderId = created.folders[0]!.id;
+    client.ws.send(JSON.stringify({ type: "session.folder", threadId: "a", folderId }));
+    await nextFrame(client);
+
+    client.ws.send(JSON.stringify({ type: "folder.archive", folderId }));
+    const away = (await nextFrame(client)) as {
+      folders: Array<{ archivedAt?: string }>;
+      sessions: Array<{ threadId: string; archived?: boolean }>;
+    };
+    assert.ok(away.folders[0]!.archivedAt);
+    // Only what the folder held went with it: the one conversation outside stays in the list.
+    assert.equal(away.sessions.find((session) => session.threadId === "a")?.archived, true);
+    assert.equal(away.sessions.find((session) => session.threadId === "b")?.archived, undefined);
+
+    client.ws.send(JSON.stringify({ type: "folder.unarchive", folderId }));
+    const back = (await nextFrame(client)) as {
+      folders: Array<{ archivedAt?: string }>;
+      sessions: Array<{ threadId: string; archived?: boolean }>;
+    };
+    assert.equal(back.folders[0]!.archivedAt, undefined);
+    assert.equal(back.sessions.find((session) => session.threadId === "a")?.archived, undefined);
+  });
+
+  test("folder.archive on a folder that is not there is refused with the reason", async () => {
+    client.ws.send(JSON.stringify({ type: "folder.archive", folderId: "jamais-cree" }));
+    const frame = (await nextFrame(client)) as { type: string; message: string };
+    assert.equal(frame.type, "error");
+    assert.match(frame.message, /folder not found/);
   });
 
   test("confirmTool sends approval.request and honours the grant the device chose", async () => {

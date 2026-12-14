@@ -19,6 +19,15 @@ an Office document, or an image the phone does not natively decode (bmp, tiff, a
   CodeMirror editor already uses. No server dependency.
 - **SVG and HTML**: a sandboxed preview with JavaScript disabled, both. `react-native-svg` renders
   the SVG natively; a strict-CSP WebView renders the HTML. The coloured source stays one tap away.
+- **HTML rendered, not fenced** (owner, 2026-12-14): a generated page is an artifact -- it renders
+  as itself, scripts and all, the way a Claude or a Codex canvas does. The preview asks the server
+  for `?view=render`, a response whose CSP allows the whole internet and refuses `'self'` on every
+  directive: the page's code can fetch a chart from a CDN and can never call this origin's APIs,
+  so it is never code running as the owner. The frame is sandboxed (an opaque origin: no cookie,
+  no parent DOM), and the credential in the URL is the read-only media ticket, not the device
+  token. A raw open of the same URL keeps the `default-src 'none'` page: the fence for every
+  reader that is not the app's own preview. The coloured source stays one tap away in the viewer
+  (Preview / Source).
 - **Office (docx, xlsx, pptx)**: the server extracts the text, the app reads it. Download keeps the
   original formatting.
 - **Scope**: all of it.
@@ -83,7 +92,7 @@ Two facts worth writing down, because both are counter-intuitive and both are te
 | code, text, json | CodeMirror, read-only | the editor page (exists) |
 | csv | table | `core/delimited.ts` + `CsvTable` |
 | pdf | pdf.js | `react-native-webview` + `assets/pdfviewer` |
-| html | sandboxed WebView, no JS | `react-native-webview`, the server's CSP |
+| html | sandboxed WebView, scripts on, `?view=render` | `react-native-webview`, the server's render CSP |
 | archive | entry list | server (`utils/archive.ts`) |
 | office | extracted text | server (`utils/office-text.ts`) |
 | audio, video | the existing players | exists |
@@ -105,8 +114,10 @@ the gap, and it adds no new technology.
    no listing pays for a read it does not need.
 3. **Announced thresholds.** A text file is truncated past a size and says so; no WebView opens
    above its limit; a large image gets a thumbnail.
-4. **Sandbox.** HTML and SVG render without JavaScript and without network access, and the existing
-   `isDangerousHtml` stays in the path. A preview must never be a way to run something.
+4. **Sandbox.** SVG renders without JavaScript and without network access, and the existing
+   `isDangerousHtml` stays in its path. An HTML preview runs the page but cannot be a way to run
+   something *as* the owner: the render view's CSP refuses `'self'` everywhere, the frame is an
+   opaque origin, and a raw open of the same URL still runs nothing.
 5. **The download card is not a failure, it is the floor.** Every kind has a way out.
 
 ## Where this stands
@@ -123,5 +134,6 @@ the gap, and it adds no new technology.
     exotic image to PNG (ffmpeg), a document to its text, an archive to its entry list
     (`utils/archive.ts` reads a ZIP's own directory, `utils/office-text.ts` walks its XML parts).
   - A CSV opens as a table.
-- **Left to do**: nothing this document promised. What a future pass could add: a source/preview
-  toggle for HTML, a text selection in the PDF, an AudioViewer where a voice note is not one.
+- **Left to do**: nothing this document promised. The HTML preview renders (2026-12-14), with the
+  source one toggle away. What a future pass could add: a text selection in the PDF, an
+  AudioViewer where a voice note is not one.

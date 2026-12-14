@@ -986,7 +986,11 @@ Files are stored per conversation as `<id>__<filename>` under
 readdir with nothing to keep in sync; entries written before that convention
 (`<id>.<ext>`) still list, under their id as name. `GET /media/<id>` serves them back
 for display/download, and `GET /media/<id>?thumb=1` serves a generated video preview
-frame (one JPEG per video, extracted with ffmpeg on first request and cached under
+frame. A page the app previews is fetched with `?view=render`: same bytes, a CSP that
+runs the page (scripts, CDN, the lot) and refuses `'self'` on every directive, so its
+code never reaches this origin -- a raw open without the view keeps the `default-src
+'none'` fence (docs/file-preview.md). A video preview frame is extracted with ffmpeg on
+first request and cached under
 `$MY_CLAW_DIR/files/my-claw-app/.thumbs/`; non-video media answers 404). The channel
 keeps no size cap: uploads stream straight to disk, and attachments the agent sends
 (`MEDIA:` refs and programmatic attachments) are copied into the same store, so they

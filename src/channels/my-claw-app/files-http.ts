@@ -147,8 +147,8 @@ export async function serveMedia(d: MyClawAppFilesDeps, id: string, owner: strin
   // attachment (docs/file-preview.md). A PDF belongs to the first group: the web viewer hands it
   // to the browser's own renderer through an iframe, and as an attachment the iframe downloaded
   // it and drew an empty stage instead (found in a real Chromium, 2026-10-15). A page or a
-  // drawing served inline must run nothing, whatever opens it: the app's own preview turns
-  // JavaScript off, this is the fence for every other reader of the same URL.
+  // drawing served inline is fenced below: raw, it runs nothing whatever opens it, and the
+  // render view the app asks for is the one exception, with a CSP of its own (PAGE_RENDER_CSP).
   const rendered = RENDERED_INLINE.test(mimeType);
   if (filename) {
     headers["Content-Disposition"] = `${rendered ? "inline" : "attachment"}; filename="${filename.replace(/["\\]/g, "")}"`;
@@ -156,7 +156,8 @@ export async function serveMedia(d: MyClawAppFilesDeps, id: string, owner: strin
     headers["Content-Disposition"] = "inline";
   }
   if (mimeType === "text/html" || mimeType === "image/svg+xml" || mimeType === "application/xhtml+xml") {
-    headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+    headers["Content-Security-Policy"] =
+      mimeType === "image/svg+xml" || view !== "render" ? PAGE_PREVIEW_CSP : PAGE_RENDER_CSP;
   }
 
   const file = Bun.file(path);
@@ -176,6 +177,40 @@ const ARCHIVE_ENTRY_LIMIT = 2000;
 
 /** The families the app shows rather than saves. Everything else is a download. */
 const RENDERED_INLINE = /^(image|audio|video|text)\/|^application\/pdf$/;
+
+/**
+ * The fence on a page someone opens raw: no script, no network, whatever the reader is.
+ */
+const PAGE_PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
+/**
+ * The CSP of `?view=render`, what the app's own preview asks for (owner, 2026-12-14: a generated
+ * page has to render like an artifact, scripts and all, the way a Claude or a Codex canvas does).
+ *
+ * The whole document the app draws is one HTML file, so the policy is about where its scripts may
+ * reach: anywhere on the internet (a chart from a CDN is the ordinary shape of a generated
+ * report), and never back here. Every directive below refuses `'self'` on purpose -- that is
+ * the fence. A script in a rendered page, drawn in a sandboxed frame in the app or pasted into a
+ * browser tab by hand, can exfiltrate to a third party what the document already holds (its own
+ * URL, which on a phone is a read-only media ticket that expires), but it cannot call this
+ * origin's APIs, so it is never code running *as* the owner. `connect-src` without `'self'` is
+ * what closes the account to it; `object-src 'none'` and `base-uri 'none'` keep plugin embeds
+ * and a smuggled `<base>` from re-aiming the page's own relatives at an origin the policy would
+ * otherwise allow.
+ */
+const PAGE_RENDER_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' https: http: blob: data:",
+  "style-src 'unsafe-inline' https: http: data:",
+  "img-src data: blob: https: http:",
+  "font-src data: https: http:",
+  "media-src data: blob: https: http:",
+  "connect-src https: http: ws: wss:",
+  "frame-src https: http: data: blob:",
+  "form-action https: http:",
+  "object-src 'none'",
+  "base-uri 'none'",
+].join("; ");
 
 /**
  * A single byte range, which is all pdf.js and a video seek ever ask for. A malformed or
