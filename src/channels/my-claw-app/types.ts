@@ -261,6 +261,21 @@ export interface MyClawAppSessionFolder {
 }
 
 /**
+ * Files the folder and every conversation in it away. Reversible by `folder.unarchive`, which
+ * brings the folder back with all of them.
+ */
+export interface MyClawAppFolderArchive {
+  type: "folder.archive";
+  folderId: string;
+}
+
+/** Puts an archived folder back in the drawer, conversations included. */
+export interface MyClawAppFolderUnarchive {
+  type: "folder.unarchive";
+  folderId: string;
+}
+
+/**
  * Asks the server to re-run provider discovery now, instead of waiting for the six-hour cycle.
  * Answered by a fresh `model.list.result` plus one `model.refresh.result` saying what happened.
  */
@@ -1336,6 +1351,8 @@ export type MyClawAppClientFrame =
   | MyClawAppFolderRemove
   | MyClawAppFolderOrder
   | MyClawAppSessionFolder
+  | MyClawAppFolderArchive
+  | MyClawAppFolderUnarchive
   | MyClawAppDraftSet
   | MyClawAppDraftFileAdd
   | MyClawAppDraftFileRemove
@@ -2191,6 +2208,8 @@ export interface MyClawAppFolderSummary {
   name: string;
   rank: number;
   workspace?: string;
+  /** Set while the whole folder is filed away: the drawer drops it, the archive restores it. */
+  archivedAt?: string;
 }
 
 export interface MyClawAppSessionWorkspaceSetResult {

@@ -1483,6 +1483,56 @@ describe("MyClawAppSessionStoreImpl folders", () => {
 
     await assert.rejects(() => store.createFolder(DEVICE, "Inconnu", "jamais-declare"), /unknown workspace/);
   });
+
+  /** Which of the two threads is archived, read off the listing. */
+  const archivedOf = async (): Promise<Record<string, boolean>> => {
+    const listed = await store.list(DEVICE);
+    return Object.fromEntries(listed.map((entry) => [entry.threadId, entry.archived === true]));
+  };
+
+  test("archiving a folder files every conversation in it away, and unarchiving brings them all back", async () => {
+    const folder = await store.createFolder(DEVICE, "CubeFlow");
+    await store.setFolder(DEVICE, "dossier-a", folder.id);
+
+    await store.archiveFolder(DEVICE, folder.id);
+    assert.deepEqual(await archivedOf(), { "dossier-a": true, "dossier-b": false });
+    assert.ok((await store.folders(DEVICE))[0]?.archivedAt);
+
+    await store.unarchiveFolder(DEVICE, folder.id);
+    assert.deepEqual(await archivedOf(), { "dossier-a": false, "dossier-b": false });
+    assert.equal((await store.folders(DEVICE))[0]?.archivedAt, undefined);
+  });
+
+  test("archiving a folder that is not there is refused, and nothing is written", async () => {
+    await assert.rejects(() => store.archiveFolder(DEVICE, "jamais-cree"), /folder not found/);
+    await assert.rejects(() => store.unarchiveFolder(DEVICE, "jamais-cree"), /folder not found/);
+    assert.deepEqual(await archivedOf(), { "dossier-a": false, "dossier-b": false });
+  });
+
+  test("a conversation archived on its own before the folder comes back with it, and so does the folder", async () => {
+    const folder = await store.createFolder(DEVICE, "CubeFlow");
+    await store.setFolder(DEVICE, "dossier-a", folder.id);
+    // Filed away by hand first: restoring the folder is a statement about the cabinet.
+    await store.archive(DEVICE, "dossier-a");
+
+    await store.archiveFolder(DEVICE, folder.id);
+    await store.unarchiveFolder(DEVICE, folder.id);
+    assert.deepEqual(await archivedOf(), { "dossier-a": false, "dossier-b": false });
+    assert.equal((await store.folders(DEVICE))[0]?.archivedAt, undefined);
+  });
+
+  test("bringing one conversation out of an archived folder brings the folder back with it", async () => {
+    const folder = await store.createFolder(DEVICE, "CubeFlow");
+    await store.setFolder(DEVICE, "dossier-a", folder.id);
+    await store.setFolder(DEVICE, "dossier-b", folder.id);
+    await store.archiveFolder(DEVICE, folder.id);
+
+    // Unarchive on one thread: the folder was filed away as a unit, and a conversation restored
+    // into a folder the drawer does not draw is a row neither list shows.
+    await store.unarchive(DEVICE, "dossier-a");
+    assert.deepEqual(await archivedOf(), { "dossier-a": false, "dossier-b": false });
+    assert.equal((await store.folders(DEVICE))[0]?.archivedAt, undefined);
+  });
 });
 
 describe("MyClawAppSessionStoreImpl.setWorkspace", () => {

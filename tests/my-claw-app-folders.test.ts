@@ -135,6 +135,35 @@ describe("FolderStore", () => {
     assert.deepEqual(await after.list(OWNER), []);
   });
 
+  test("an archived folder is marked with the instant, and a reopen keeps it", async () => {
+    const folder = await store.create(OWNER, "CubeFlow");
+
+    await assert.rejects(() => store.archive(OWNER, "inconnu"), /folder not found/);
+    await store.archive(OWNER, folder.id);
+    let listed = await store.list(OWNER);
+    assert.ok(listed[0]!.archivedAt);
+    const firstAt = listed[0]!.archivedAt;
+
+    // Idempotent: a second archive moves nothing, so the owner's own "when did I file this" holds.
+    await store.archive(OWNER, folder.id);
+    listed = await store.list(OWNER);
+    assert.equal(listed[0]!.archivedAt, firstAt);
+
+    // The other owner's cabinet is untouched, and the other folder is not either.
+    await store.create(OWNER, "Carrière");
+    assert.equal((await store.list(OWNER)).find((entry) => entry.name === "Carrière")?.archivedAt, undefined);
+
+    const reopened = new FolderStore(path);
+    assert.equal((await reopened.list(OWNER))[0]?.archivedAt, firstAt);
+
+    await store.unarchive(OWNER, folder.id);
+    assert.equal((await store.list(OWNER)).find((entry) => entry.name === "CubeFlow")?.archivedAt, undefined);
+    // Unarchiving what is not there is refused; unarchiving what is live is a no-op.
+    await assert.rejects(() => store.unarchive(OWNER, "inconnu"), /folder not found/);
+    await store.unarchive(OWNER, folder.id);
+    assert.equal((await store.list(OWNER)).find((entry) => entry.name === "CubeFlow")?.archivedAt, undefined);
+  });
+
   test("a workspace is kept on the folder that was born in it, and only there", async () => {
     await store.create(OWNER, "CubeFlow", "cf");
     await store.create(OWNER, "Sans workspace");

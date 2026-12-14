@@ -140,6 +140,10 @@ export interface MyClawAppSessionStore {
   /** Files the thread away, reversibly: no message is moved, deleted or snapshotted. */
   archive(owner: string, threadId: string): Promise<void>;
   unarchive(owner: string, threadId: string): Promise<void>;
+  /** Files the folder and every conversation in it away, reversibly. Nothing is deleted. */
+  archiveFolder(owner: string, folderId: string): Promise<void>;
+  /** Puts an archived folder back, conversations included. */
+  unarchiveFolder(owner: string, folderId: string): Promise<void>;
   remove(owner: string, threadId: string): Promise<void>;
   rename(owner: string, threadId: string, title: string): Promise<void>;
   /**
@@ -1317,8 +1321,47 @@ export class MyClawAppSessionStoreImpl implements MyClawAppSessionStore {
     const session = await this.sessionManager.peek(sessionId);
     if (!session) throw new Error("conversation not found");
     if (at) session.archivedAt = at;
-    else delete session.archivedAt;
+    else {
+      delete session.archivedAt;
+      // Bringing one conversation out of an archived folder brings the folder back: it was filed
+      // away as a unit, and a session restored into a folder the drawer does not draw is a row
+      // neither list shows. Restoring the cabinet is the one answer that loses nothing.
+      if (session.folderId) {
+        const folder = (await this.folderStore.list(owner)).find((entry) => entry.id === session.folderId);
+        if (folder?.archivedAt) await this.unarchiveFolder(owner, folder.id);
+      }
+    }
     await this.sessionManager.persist(sessionId);
+  }
+
+  /**
+   * Files a folder and everything in it away. The conversations are written first: a crash
+   * between the two leaves them archived under a folder that is still drawn -- an empty section
+   * -- rather than active under one that is not, which is a row no list shows.
+   */
+  async archiveFolder(owner: string, folderId: string): Promise<void> {
+    if (!(await this.folderStore.list(owner)).some((folder) => folder.id === folderId)) {
+      throw new Error("folder not found");
+    }
+    const at = new Date().toISOString();
+    for (const sessionId of await this.ownerSessionIds(owner)) {
+      const session = await this.sessionManager.peek(sessionId);
+      if (!session || session.folderId !== folderId || session.archivedAt) continue;
+      session.archivedAt = at;
+      await this.sessionManager.persist(sessionId);
+    }
+    await this.folderStore.archive(owner, folderId);
+  }
+
+  /** Puts an archived folder back, conversations included -- all of them, even one archived on its own before the folder was. */
+  async unarchiveFolder(owner: string, folderId: string): Promise<void> {
+    await this.folderStore.unarchive(owner, folderId);
+    for (const sessionId of await this.ownerSessionIds(owner)) {
+      const session = await this.sessionManager.peek(sessionId);
+      if (!session || session.folderId !== folderId || !session.archivedAt) continue;
+      delete session.archivedAt;
+      await this.sessionManager.persist(sessionId);
+    }
   }
 
   async remove(owner: string, threadId: string): Promise<void> {

@@ -374,6 +374,8 @@ the first answer wins.
 { "type": "folder.remove", "folderId": "uuid" }
 { "type": "folder.order", "folderIds": ["uuid", "uuid"] }
 { "type": "session.folder", "threadId": "projet", "folderId": "uuid|null" }
+{ "type": "folder.archive", "folderId": "uuid" }
+{ "type": "folder.unarchive", "folderId": "uuid" }
 { "type": "draft.set", "threadId": "projet", "text": "ce qui est tape et pas envoye" }
 { "type": "session.rename", "threadId": "projet", "title": "Infra maison" }
 { "type": "session.workspace.set", "threadId": "projet", "workspace": "default|sofa" }
@@ -477,7 +479,9 @@ provider request URLs.
 - `folder.create` / `folder.rename` / `folder.remove` / `folder.order`, and `session.folder` to
   file one conversation or take it out of every folder (`folderId: null`). A folder is a place: the
   conversation carries its `folderId` and lives in exactly one, which is why a move is a write on
-  one session and deleting a folder only unfiles what it held. All five answer with the refreshed
+  one session and deleting a folder only unfiles what it held. `folder.archive` /
+  `folder.unarchive` file the folder itself and every conversation in it away and back
+  (docs/session-folders.md). All of them answer with the refreshed
   `session.list.result`, **broadcast to every socket of the owner**, and the listing carries the
   folders alongside the sessions -- docs/session-folders.md.
 - `session.delete` hard-deletes the session file and every archive snapshot. There is no way

@@ -34,6 +34,12 @@ export interface Folder {
   /** Dense, from 0. The order of the drawer's sections. */
   rank: number;
   /**
+   * Set while the whole folder is filed away. The drawer drops its section; the archive shows
+   * it as one place to restore. The conversations are archived with it -- by the session store,
+   * which owns them -- so this flag alone never decides what a conversation is.
+   */
+  archivedAt?: string;
+  /**
    * The workspace the folder was born in. It is not a scope: a folder holds conversations from
    * anywhere. It defaults the workspace of a conversation created from inside the folder, and it
    * is what keeps an empty folder visible under a workspace filter.
@@ -113,6 +119,26 @@ export class FolderStore {
     this.owners.set(owner, renumber(left));
     await this.persist();
     return true;
+  }
+
+  /** Files the folder itself away, out of the drawer's list. Idempotent. */
+  async archive(owner: string, id: string): Promise<void> {
+    await this.ready();
+    const folder = (this.owners.get(owner) ?? []).find((entry) => entry.id === id);
+    if (!folder) throw new Error("folder not found");
+    if (folder.archivedAt) return;
+    folder.archivedAt = new Date().toISOString();
+    await this.persist();
+  }
+
+  /** Puts an archived folder back in the drawer's list. Idempotent. */
+  async unarchive(owner: string, id: string): Promise<void> {
+    await this.ready();
+    const folder = (this.owners.get(owner) ?? []).find((entry) => entry.id === id);
+    if (!folder) throw new Error("folder not found");
+    if (!folder.archivedAt) return;
+    delete folder.archivedAt;
+    await this.persist();
   }
 
   /**

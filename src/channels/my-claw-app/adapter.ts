@@ -157,6 +157,8 @@ import { SessionFileStore, filePathFor, parseStoredName } from "./files.ts";impo
   MyClawAppFolderRemove,
   MyClawAppFolderOrder,
   MyClawAppSessionFolder,
+  MyClawAppFolderArchive,
+  MyClawAppFolderUnarchive,
   MyClawAppSessionHistory,
   MyClawAppSessionSync,
   MyClawAppSessionSyncResult,
@@ -2501,6 +2503,8 @@ export class MyClawAppAdapter implements ChannelAdapter {
       case "folder.remove":
       case "folder.order":
       case "session.folder":
+      case "folder.archive":
+      case "folder.unarchive":
         this.detach(this.handleFolder(ws, frame), "handleFolder");
         break;
       case "session.delete":
@@ -4188,7 +4192,14 @@ export class MyClawAppAdapter implements ChannelAdapter {
    */
   private async handleFolder(
     ws: ServerWebSocket<MyClawAppSessionData>,
-    frame: MyClawAppFolderCreate | MyClawAppFolderRename | MyClawAppFolderRemove | MyClawAppFolderOrder | MyClawAppSessionFolder,
+    frame:
+      | MyClawAppFolderCreate
+      | MyClawAppFolderRename
+      | MyClawAppFolderRemove
+      | MyClawAppFolderOrder
+      | MyClawAppSessionFolder
+      | MyClawAppFolderArchive
+      | MyClawAppFolderUnarchive,
   ): Promise<void> {
     const owner = ws.data.owner;
     try {
@@ -4200,6 +4211,10 @@ export class MyClawAppAdapter implements ChannelAdapter {
         await this.store.renameFolder(owner, frame.folderId, frame.name);
       } else if (frame.type === "folder.remove") {
         await this.store.removeFolder(owner, frame.folderId);
+      } else if (frame.type === "folder.archive") {
+        await this.store.archiveFolder(owner, frame.folderId);
+      } else if (frame.type === "folder.unarchive") {
+        await this.store.unarchiveFolder(owner, frame.folderId);
       } else {
         const threadId = sanitizeThreadId(frame.threadId);
         if (!threadId) {

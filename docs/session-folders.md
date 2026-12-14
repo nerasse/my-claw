@@ -58,6 +58,25 @@ conversation created from inside the folder, and it keeps an empty folder visibl
 workspace filter in the drawer. It never restricts what can be filed there: a folder holds
 conversations from anywhere, and the workspace a conversation runs in stays its own field.
 
+## Archiving a whole folder
+
+`folder.archive` files the folder itself **and every conversation in it** away; `folder.unarchive`
+brings them all back. The drawer drops the folder's section (its conversations are archived, and
+`archivedAt` on the folder keeps a section from being drawn empty), and the archive shows the
+folder as one place to restore -- conversations included, nothing deleted, same as a per-thread
+archive.
+
+Two rules the wiring owes its shape to:
+
+- **The conversations are written before the folder.** A crash between the two leaves them
+  archived under a folder that is still drawn -- an empty section -- rather than active under one
+  that is not, which is a row neither list shows.
+- **Unarchiving one conversation of an archived folder unarchives the folder.** The folder was
+  filed away as a unit; a conversation restored into a section the drawer does not draw would be
+  a row neither list shows. Restoring the cabinet is the one answer that loses nothing. For the
+  same reason, `folder.unarchive` brings back *all* of the folder's conversations, including one
+  that had been archived on its own before the folder was.
+
 ## What is not here
 
 No sub-folders, no conversation in two folders, no folder as a permission or a scope, no export
