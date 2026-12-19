@@ -221,13 +221,37 @@ describe("DraftStore files", () => {
     assert.equal((await store.drafted()).has(id), false);
   });
 
-  test("a send takes the files it carried and leaves the others", async () => {
+  test("a send takes the files it carried and leaves the others, and they cannot come back", async () => {
     const id = sessionIdFor("t-files");
     await store.addFile(id, { id: "sent" });
     await store.addFile(id, { id: "staged-elsewhere" });
-    assert.equal(await store.removeFiles(id, ["sent"]), true);
+    assert.equal(await store.consumeFiles(id, ["sent"]), true);
     assert.deepEqual((await store.filesOf(id)).map((file) => file.id), ["staged-elsewhere"]);
-    assert.equal(await store.removeFiles(id, ["never-there"]), false);
+    assert.equal(await store.consumeFiles(id, ["never-there"]), false);
+    // The `draft.file.add` that crossed the send: the id is remembered as consumed before any
+    // removal, so staging it again is refused and no composer draws the chip back (2026-12-19).
+    assert.equal(await store.addFile(id, { id: "sent" }), false);
+    assert.equal(await store.addFile(id, { id: "never-there" }), false);
+    assert.deepEqual((await store.filesOf(id)).map((file) => file.id), ["staged-elsewhere"]);
+  });
+
+  test("a late add racing a send never outlives it, whichever resumes first", async () => {
+    const id = sessionIdFor("t-race");
+    await store.textOf(id); // the store is loaded: both calls wait on its promise
+
+    // Add first, send second: the add lands, then the send consumes it.
+    const addFirst = store.addFile(id, { id: "photo-a" });
+    const consumeSecond = store.consumeFiles(id, ["photo-a"]);
+    assert.equal(await addFirst, true);
+    assert.equal(await consumeSecond, true);
+    assert.deepEqual(await store.filesOf(id), []);
+
+    // Send first, add second: the add is refused outright, with no list to broadcast.
+    const consumeFirst = store.consumeFiles(id, ["photo-b"]);
+    const addSecond = store.addFile(id, { id: "photo-b" });
+    assert.equal(await consumeFirst, false);
+    assert.equal(await addSecond, false);
+    assert.deepEqual(await store.filesOf(id), []);
   });
 
   test("files survive a restart, and a voice note keeps its flag", async () => {

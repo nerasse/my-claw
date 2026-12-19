@@ -167,7 +167,10 @@ type, size, or its thumbnail) and sends the id the upload answered.
   message was being written is still unsent and stays on the list.
 - An id a message carried can never be staged again: the server remembers them for ten minutes
   and ignores a `draft.file.add` that crossed the send. An id is minted per upload, so the late
-  frame is always stale, and honouring it put the chip back on every composer.
+  frame is always stale, and honouring it put the chip back on every composer. The check and the
+  list mutation happen in the same stored turn, and every file mutation and its `draft.files.changed`
+  broadcast take one turn per conversation, so an add held on the file store cannot slip past the
+  send, nor broadcast an older list after the send's own (2026-12-19).
 - `files.delete` removes the chip from every composer, and a session delete takes the whole entry
   (and the bytes) with it. Orphan entries age out like drafts.
 - A chip whose upload failed keeps its place and offers a retry: a refused request is not a reason

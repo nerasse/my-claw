@@ -153,7 +153,7 @@ export interface MyClawAppSessionStore {
   setDraft(owner: string, threadId: string, text: string): Promise<DraftWrite>;
   clearDraft(owner: string, threadId: string): Promise<boolean>;
   /** Stages an uploaded file in the composer: unsent, so another device shows its chip. */
-  addDraftFile(owner: string, threadId: string, file: { id: string; audioAsVoice?: boolean; durationMs?: number }): Promise<void>;
+  addDraftFile(owner: string, threadId: string, file: { id: string; audioAsVoice?: boolean; durationMs?: number }): Promise<boolean>;
   removeDraftFile(owner: string, threadId: string, id: string): Promise<boolean>;
   /** The files a sent message carried leave the composer; the ones it did not are still unsent. */
   removeSentDraftFiles(owner: string, threadId: string, ids: readonly string[]): Promise<boolean>;
@@ -492,8 +492,8 @@ export class MyClawAppSessionStoreImpl implements MyClawAppSessionStore {
   }
 
   /** Stages a file the device just uploaded: its bytes are in the thread's file store. */
-  async addDraftFile(owner: string, threadId: string, file: { id: string; audioAsVoice?: boolean; durationMs?: number }): Promise<void> {
-    await this.drafts.addFile(this.resolveSessionId(owner, threadId), file);
+  async addDraftFile(owner: string, threadId: string, file: { id: string; audioAsVoice?: boolean; durationMs?: number }): Promise<boolean> {
+    return this.drafts.addFile(this.resolveSessionId(owner, threadId), file);
   }
 
   async removeDraftFile(owner: string, threadId: string, id: string): Promise<boolean> {
@@ -503,7 +503,7 @@ export class MyClawAppSessionStoreImpl implements MyClawAppSessionStore {
   /** The files a sent message carried leave the composer; the ones it did not are still unsent. */
   async removeSentDraftFiles(owner: string, threadId: string, ids: readonly string[]): Promise<boolean> {
     if (ids.length === 0) return false;
-    return this.drafts.removeFiles(this.resolveSessionId(owner, threadId), ids);
+    return this.drafts.consumeFiles(this.resolveSessionId(owner, threadId), ids);
   }
 
   /**

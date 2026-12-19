@@ -74,6 +74,13 @@ export interface DraftWrite {
 
 export class DraftStore {
   private entries = new Map<string, DraftEntry>();
+  /**
+   * Ids a sent message carried, per session, for a while. An id is minted per upload, so one that
+   * has been sent can never legitimately be staged again; remembering it here, in the same place
+   * the draft is mutated, makes the refusal atomic with the send's prune (2026-12-19).
+   */
+  private sent = new Map<string, Map<string, number>>();
+  private static readonly SENT_FILE_TTL_MS = 10 * 60 * 1000;
   private loaded?: Promise<void>;
   private dirty = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -111,6 +118,7 @@ export class DraftStore {
    */
   async addFile(sessionId: string, file: Omit<PendingFileEntry, "ts">): Promise<boolean> {
     await this.ready();
+    if (this.wasSent(sessionId, file.id)) return false;
     const existing = this.entries.get(sessionId);
     const files = existing?.files ?? [];
     if (files.some((entry) => entry.id === file.id)) return false;
@@ -124,7 +132,33 @@ export class DraftStore {
   /** Drops one staged file. The bytes are the caller's business: `files.delete` removes them. */
   async removeFile(sessionId: string, id: string): Promise<boolean> {
     await this.ready();
-    return this.removeFiles(sessionId, [id]);
+    return this.removeFromEntry(sessionId, [id]);
+  }
+
+  /**
+   * Drops the files a sent message carried, keeping the ones it did not, and remembers the sent
+   * ids so a `draft.file.add` that crossed the send cannot stage them again. The remember happens
+   * before any removal: a file never staged still must not be accepted late.
+   */
+  async consumeFiles(sessionId: string, ids: readonly string[]): Promise<boolean> {
+    await this.ready();
+    const sent = this.sent.get(sessionId) ?? new Map<string, number>();
+    const now = Date.now();
+    for (const id of ids) sent.set(id, now);
+    for (const [id, ts] of sent) if (now - ts > DraftStore.SENT_FILE_TTL_MS) sent.delete(id);
+    this.sent.set(sessionId, sent);
+    return this.removeFromEntry(sessionId, ids);
+  }
+
+  private wasSent(sessionId: string, id: string): boolean {
+    const sent = this.sent.get(sessionId);
+    const ts = sent?.get(id);
+    if (ts === undefined) return false;
+    if (Date.now() - ts > DraftStore.SENT_FILE_TTL_MS) {
+      sent!.delete(id);
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -132,8 +166,7 @@ export class DraftStore {
    * references and nothing else: a photo staged on another device while this message was being
    * written is still unsent, and clearing the list wholesale would lose it.
    */
-  async removeFiles(sessionId: string, ids: readonly string[]): Promise<boolean> {
-    await this.ready();
+  private removeFromEntry(sessionId: string, ids: readonly string[]): boolean {
     const existing = this.entries.get(sessionId);
     if (!existing?.files?.length) return false;
     const kept = existing.files.filter((file) => !ids.includes(file.id));

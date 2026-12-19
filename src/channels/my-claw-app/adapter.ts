@@ -2586,32 +2586,25 @@ export class MyClawAppAdapter implements ChannelAdapter {
   }
 
   /**
-   * The ids a message carried, per thread, for a while. An id is minted per upload, so one that
-   * has been sent can never legitimately be staged again -- a `draft.file.add` for it is a frame
-   * that crossed the send, and honouring it put the file back on every composer.
+   * One turn at a time for a conversation's staged files, mutations and broadcasts together.
+   *
+   * Every frame is handled on its own: a `draft.file.add` that awaits the file store, the send
+   * that prunes it and the delete that removes a chip used to overlap, and a list read before a
+   * newer mutation could be broadcast after it. That reinstated a sent recording on every composer
+   * (2026-12-19). Taking a turn makes the order of the writes and the order of the lists the same.
    */
-  private sentDraftFiles = new Map<string, Map<string, number>>();
-  private static readonly SENT_DRAFT_TTL_MS = 10 * 60 * 1000;
+  private draftFileTurns = new Map<string, Promise<void>>();
 
-  private rememberSentDraftFiles(owner: string, threadId: string, ids: readonly string[]): void {
-    if (ids.length === 0) return;
+  private draftFileTurn(owner: string, threadId: string, work: () => Promise<void>): Promise<void> {
     const key = `${owner}/${threadId}`;
-    const now = Date.now();
-    const sent = this.sentDraftFiles.get(key) ?? new Map<string, number>();
-    for (const id of ids) sent.set(id, now);
-    for (const [id, ts] of sent) if (now - ts > MyClawAppAdapter.SENT_DRAFT_TTL_MS) sent.delete(id);
-    this.sentDraftFiles.set(key, sent);
-  }
-
-  private wasSentDraftFile(owner: string, threadId: string, id: string): boolean {
-    const sent = this.sentDraftFiles.get(`${owner}/${threadId}`);
-    const ts = sent?.get(id);
-    if (ts === undefined) return false;
-    if (Date.now() - ts > MyClawAppAdapter.SENT_DRAFT_TTL_MS) {
-      sent!.delete(id);
-      return false;
-    }
-    return true;
+    const previous = this.draftFileTurns.get(key) ?? Promise.resolve();
+    const next = previous.then(work);
+    const settled = next.catch(() => undefined);
+    this.draftFileTurns.set(key, settled);
+    void settled.then(() => {
+      if (this.draftFileTurns.get(key) === settled) this.draftFileTurns.delete(key);
+    });
+    return next;
   }
 
   /**
@@ -2625,30 +2618,35 @@ export class MyClawAppAdapter implements ChannelAdapter {
   private async handleDraftFileAdd(ws: ServerWebSocket<MyClawAppSessionData>, frame: MyClawAppDraftFileAdd): Promise<void> {
     const threadId = sanitizeThreadId(frame.threadId ?? "");
     if (!threadId || typeof frame.id !== "string" || !frame.id) return;
-    if (this.wasSentDraftFile(ws.data.owner, threadId, frame.id)) return;
-    try {
-      const stored = await this.files.list(ws.data.owner, threadId);
-      if (!stored.some((file) => file.id === frame.id)) return;
-      await this.store.addDraftFile(ws.data.owner, threadId, {
-        id: frame.id,
-        ...(frame.audioAsVoice === true ? { audioAsVoice: true } : {}),
-        ...(typeof frame.durationMs === "number" ? { durationMs: frame.durationMs } : {}),
-      });
-      await this.broadcastDraftFiles(ws.data.owner, threadId);
-    } catch (err) {
-      await myClawAppLog("warn", "draft file add failed", { error: String(err) });
-    }
+    await this.draftFileTurn(ws.data.owner, threadId, async () => {
+      try {
+        const stored = await this.files.list(ws.data.owner, threadId);
+        if (!stored.some((file) => file.id === frame.id)) return;
+        const added = await this.store.addDraftFile(ws.data.owner, threadId, {
+          id: frame.id,
+          ...(frame.audioAsVoice === true ? { audioAsVoice: true } : {}),
+          ...(typeof frame.durationMs === "number" ? { durationMs: frame.durationMs } : {}),
+        });
+        // A file this thread's message already carried is refused by the store: announcing it
+        // again would put a chip back on every composer after the send (2026-12-19).
+        if (added) await this.broadcastDraftFiles(ws.data.owner, threadId);
+      } catch (err) {
+        await myClawAppLog("warn", "draft file add failed", { error: String(err) });
+      }
+    });
   }
 
   private async handleDraftFileRemove(ws: ServerWebSocket<MyClawAppSessionData>, frame: MyClawAppDraftFileRemove): Promise<void> {
     const threadId = sanitizeThreadId(frame.threadId ?? "");
     if (!threadId || typeof frame.id !== "string" || !frame.id) return;
-    try {
-      if (!(await this.store.removeDraftFile(ws.data.owner, threadId, frame.id))) return;
-      await this.broadcastDraftFiles(ws.data.owner, threadId);
-    } catch (err) {
-      await myClawAppLog("warn", "draft file remove failed", { error: String(err) });
-    }
+    await this.draftFileTurn(ws.data.owner, threadId, async () => {
+      try {
+        if (!(await this.store.removeDraftFile(ws.data.owner, threadId, frame.id))) return;
+        await this.broadcastDraftFiles(ws.data.owner, threadId);
+      } catch (err) {
+        await myClawAppLog("warn", "draft file remove failed", { error: String(err) });
+      }
+    });
   }
 
   /**
@@ -2856,13 +2854,16 @@ export class MyClawAppAdapter implements ChannelAdapter {
     // only, the disk write is on its own timer.
     await this.dropDraft(ws, threadId);
     // The files this message carries leave the composer with it. Only those: a photo staged on
-    // another device while this message was being written is still unsent.
+    // another device while this message was being written is still unsent. Same turn as the
+    // adds: a late announcement of a file this message carried is refused, in whichever order
+    // the two frames reached the adapter.
     try {
       const sent = (frame.attachments ?? []).map((attachment) => attachment.id).filter(Boolean);
-      this.rememberSentDraftFiles(ws.data.owner, threadId, sent);
-      if (await this.store.removeSentDraftFiles(ws.data.owner, threadId, sent)) {
-        await this.broadcastDraftFiles(ws.data.owner, threadId);
-      }
+      await this.draftFileTurn(ws.data.owner, threadId, async () => {
+        if (await this.store.removeSentDraftFiles(ws.data.owner, threadId, sent)) {
+          await this.broadcastDraftFiles(ws.data.owner, threadId);
+        }
+      });
     } catch (err) {
       await myClawAppLog("warn", "draft files not pruned after send", { error: String(err) });
     }
@@ -4352,9 +4353,11 @@ export class MyClawAppAdapter implements ChannelAdapter {
       if (removed) {
         // A staged chip whose bytes are gone must leave every composer too, or the next send
         // references a file that no longer exists.
-        if (await this.store.removeDraftFile(ws.data.owner, threadId, frame.id)) {
-          await this.broadcastDraftFiles(ws.data.owner, threadId);
-        }
+        await this.draftFileTurn(ws.data.owner, threadId, async () => {
+          if (await this.store.removeDraftFile(ws.data.owner, threadId, frame.id)) {
+            await this.broadcastDraftFiles(ws.data.owner, threadId);
+          }
+        });
         this.broadcast(ws.data.owner, await this.filesListFrame(ws.data.owner, threadId));
       } else {
         await this.refuse(ws, "files", "file not found", { threadId, id: frame.id });

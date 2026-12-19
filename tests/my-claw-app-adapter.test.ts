@@ -494,22 +494,35 @@ class FakeSessionStore {
     this.draftFlushes += 1;
   }
 
-  /** The composer's files, per `device/thread`, with their voice flags. */
+  /** The files the composer's list holds, per `device/thread`, and the ids its sends consumed. */
   stagedFiles = new Map<string, Array<{ id: string; audioAsVoice?: boolean; durationMs?: number }>>();
+  consumedFiles = new Map<string, Set<string>>();
   private readonly fileStore = new SessionFileStore();
 
-  async addDraftFile(deviceId: string, threadId: string, file: { id: string; audioAsVoice?: boolean; durationMs?: number }): Promise<void> {
+  async addDraftFile(deviceId: string, threadId: string, file: { id: string; audioAsVoice?: boolean; durationMs?: number }): Promise<boolean> {
     const key = `${deviceId}/${threadId}`;
+    if (this.consumedFiles.get(key)?.has(file.id)) return false;
     const staged = this.stagedFiles.get(key) ?? [];
-    if (!staged.some((entry) => entry.id === file.id)) this.stagedFiles.set(key, [...staged, file]);
+    if (staged.some((entry) => entry.id === file.id)) return false;
+    this.stagedFiles.set(key, [...staged, file]);
+    return true;
   }
 
   async removeDraftFile(deviceId: string, threadId: string, id: string): Promise<boolean> {
-    return this.removeSentDraftFiles(deviceId, threadId, [id]);
+    const key = `${deviceId}/${threadId}`;
+    const staged = this.stagedFiles.get(key) ?? [];
+    const kept = staged.filter((entry) => entry.id !== id);
+    if (kept.length === staged.length) return false;
+    if (kept.length) this.stagedFiles.set(key, kept);
+    else this.stagedFiles.delete(key);
+    return true;
   }
 
   async removeSentDraftFiles(deviceId: string, threadId: string, ids: readonly string[]): Promise<boolean> {
     const key = `${deviceId}/${threadId}`;
+    const consumed = this.consumedFiles.get(key) ?? new Set<string>();
+    for (const id of ids) consumed.add(id);
+    this.consumedFiles.set(key, consumed);
     const staged = this.stagedFiles.get(key) ?? [];
     const kept = staged.filter((entry) => !ids.includes(entry.id));
     if (kept.length === staged.length) return false;
@@ -3568,6 +3581,59 @@ describe("MyClawAppAdapter owners", () => {
       assert.equal((await nextFrame(browser))["type"], "chat.message");
       assert.equal(store.stagedFiles.size, 0);
     } finally {
+      phone.ws.close();
+      browser.ws.close();
+    }
+  });
+
+  test("a recording announced while its message is sent never comes back to a composer", async () => {
+    const local = new SessionFileStore();
+    const note = await local.save(OWNER, "t-race", "voice.m4a", new Uint8Array([1, 2, 3]));
+    const phone = await connectClient(adapter.port, "phone", TOKEN, false, false, false, false, true);
+    const browser = await connectClient(adapter.port, "browser");
+    const files = (adapter as unknown as { files: SessionFileStore }).files;
+    const list = files.list.bind(files);
+    let entered!: () => void;
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let held = false;
+    files.list = async (owner, threadId) => {
+      if (!held) {
+        held = true;
+        entered();
+        await gate;
+      }
+      return list(owner, threadId);
+    };
+    try {
+      // The add handler is held on the file store while the send (which carries the same file)
+      // reaches the adapter, exactly the order the app's announce + chat.send frames create.
+      phone.ws.send(JSON.stringify({ type: "draft.file.add", threadId: "t-race", id: note.id, audioAsVoice: true, durationMs: 3400 }));
+      await waiting;
+      phone.ws.send(JSON.stringify({
+        type: "chat.send",
+        id: "m-race",
+        text: "",
+        threadId: "t-race",
+        attachments: [{ id: note.id, type: "audio", audioAsVoice: true, durationMs: 3400 }],
+      }));
+      assert.equal(((await nextFrame(phone)) as { type: string }).type, "chat.send.received");
+      release();
+
+      const lists: Array<{ files: Array<Record<string, unknown>> }> = [];
+      for (;;) {
+        const frame = (await nextFrame(browser)) as { type: string; files?: Array<Record<string, unknown>> };
+        if (frame.type === "draft.files.changed") lists.push(frame as { files: Array<Record<string, unknown>> });
+        if (frame.type === "chat.user") break;
+      }
+      await settle();
+      assert.equal(store.stagedFiles.size, 0, "the sent recording left the composer");
+      assert.ok(lists.length === 0 || lists[lists.length - 1]!.files.length === 0, "no trailing list still carries it");
+      assert.equal(await store.addDraftFile(OWNER, "t-race", { id: note.id }), false, "a late add is refused");
+    } finally {
+      release();
+      Reflect.deleteProperty(files, "list");
       phone.ws.close();
       browser.ws.close();
     }
