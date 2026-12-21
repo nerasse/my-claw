@@ -175,6 +175,15 @@ type, size, or its thumbnail) and sends the id the upload answered.
   (and the bytes) with it. Orphan entries age out like drafts.
 - A chip whose upload failed keeps its place and offers a retry: a refused request is not a reason
   to lose a take and record it again.
+- On the device, the draft store is the one list the composer mirrors, and the upload of a staged
+  chip lives in a module (`draftUploads`) rather than in a screen. A screen that is unmounted and
+  rebuilt (a page covers the chat on a phone) finds the chip in the store and meets the transfer
+  already running for it. A send empties the field at the tap but takes the chips out of the store
+  only when the message actually goes, matched by both the local id and the server id, and tells
+  every mounted screen. It no longer depends on the screen that started it still existing, and it
+  carries the conversation it was tapped in to the send, so a message whose upload outlives the
+  screen cannot land in another conversation or leave its chip staged as a ghost (owner,
+  2026-12-20).
 
 ## Privacy
 
