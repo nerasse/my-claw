@@ -149,6 +149,7 @@ import { targetOfSession } from "./notifications/target.ts";
 import { registerRunNotifications } from "./notifications/run-notifications.ts";
 import { SubAgentRunner, returnBody, returnText, type SubAgentStream } from "./subagents/runner.ts";
 import { SubAgentRegistry } from "./subagents/registry.ts";
+import { wakeSubAgentForJob } from "./subagents/job-wake.ts";
 import { SkillRegistry } from "./skills/registry.ts";
 import { loadAllSkills } from "./skills/loader.ts";
 import { syncBuiltIn } from "./skills/sync.ts";
@@ -2604,6 +2605,20 @@ async function main() {
     // (docs/jobs.md). Same door as a sub-agent's return: a text the model reads, and a card the
     // owner sees, which wakes the conversation when it is at rest.
     jobs.setSink((record) => {
+      // A job a sub-agent started ends in the child's own session: the notice is its next turn,
+      // not a conversation's. Wake it like any other turn of it -- docs/jobs.md.
+      if (record.sessionId.startsWith("subagent/")) {
+        void (async () => {
+          const tail = await jobs.tail(record.sessionId, record.id);
+          const woken = await wakeSubAgentForJob(record, tail, { runner: subAgentRunner, registry: subAgentRegistry });
+          if (!woken) {
+            void log("warn", "job notice has no sub-agent to wake", { jobId: record.id, sessionId: record.sessionId });
+          }
+        })().catch((err) => {
+          void log("error", "job notice failed", { jobId: record.id, error: String(err) });
+        });
+        return;
+      }
       const owner = ownerOfAppSession(record.sessionId);
       const thread = appThreadOfSession(record.sessionId);
       if (!owner || !thread) {

@@ -54,7 +54,10 @@ session owns, and the end is pushed into the conversation, never polled.**
 4. **The end is a message.** When the command exits, the record settles and the conversation gets a
    `<job id status exit command>` notice with the last 4 000 chars, through the same door as a
    sub-agent's return: it wakes the conversation when it is at rest, and folds into the run in
-   flight when there is one. The card is the return card, marked `job`.
+   flight when there is one. The card is the return card, marked `job`. A job a sub-agent started
+   goes back into that child's session instead: the notice is its next turn (`send`), and its
+   answer comes back to the conversation as a return. An answer that opens with `[SILENT]` means
+   nothing to report and suppresses the push notification (docs/notifications.md).
 5. **No polling.** The launch text, the notice and the `job` tool all say it. A model that sleeps
    in a loop to watch a job is the freeze this replaced, one level up.
 6. **Stop takes it, unless it was detached.** A Stop on the conversation kills its jobs,
@@ -76,6 +79,7 @@ session owns, and the end is pushed into the conversation, never polled.**
 | `src/core/jobs.ts` | the registry: records, output, settle, kill, list, reconcile, the notice text |
 | `src/tools/bash.ts` | the yield, the hand-off, the wall, the file sink, `detached` |
 | `src/tools/job.ts` | the model's door: `output`, `list`, `kill` |
+| `src/subagents/job-wake.ts` | a notice for a job a sub-agent started wakes the child (`send`) |
 | `src/index.ts` | the sink into the conversation, Stop, the "still working" count |
 | `src/components/SubAgentReturn.tsx` (app) | the card, with `mark: 'job'` |
 
