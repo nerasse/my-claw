@@ -352,6 +352,53 @@ describe("cron store", () => {
       expect(updated!.nextRunAt).not.toBeNull();
     });
 
+    test("a one-shot turned recurring recomputes its count and runs past its first run", () => {
+      const jobs: CronJob[] = [];
+      const job = createJob({ prompt: "test", schedule: "30m", origin: null, deliver: "local" });
+      jobs.push(job);
+      expect(job.repeat).toBe(1);
+      markJobRun(job, "ok");
+      expect(job.state).toBe("completed");
+      expect(job.enabled).toBe(false);
+
+      const updated = updateJob(jobs, job.id, { schedule: "every 1h" })!;
+      expect(updated.repeat).toBeNull();
+      expect(updated.completedRuns).toBe(0);
+      expect(updated.state).toBe("scheduled");
+      expect(updated.enabled).toBe(true);
+
+      markJobRun(updated, "ok");
+      expect(updated.state).toBe("scheduled");
+      expect(updated.completedRuns).toBe(1);
+      markJobRun(updated, "ok");
+      expect(updated.state).toBe("scheduled");
+      expect(updated.completedRuns).toBe(2);
+    });
+
+    test("a recurring job turned one-shot completes after its first run", () => {
+      const jobs: CronJob[] = [];
+      const job = createJob({ prompt: "test", schedule: "every 1h", origin: null, deliver: "local" });
+      jobs.push(job);
+      const updated = updateJob(jobs, job.id, { schedule: "2099-01-01T00:00:00Z" })!;
+      expect(updated.repeat).toBe(1);
+      expect(updated.completedRuns).toBe(0);
+      expect(updated.schedule.kind).toBe("once");
+      markJobRun(updated, "ok");
+      expect(updated.state).toBe("completed");
+    });
+
+    test("a kind change keeps an explicit disable made in the same update", () => {
+      const jobs: CronJob[] = [];
+      const job = createJob({ prompt: "test", schedule: "30m", origin: null, deliver: "local" });
+      jobs.push(job);
+      markJobRun(job, "ok");
+      const updated = updateJob(jobs, job.id, { schedule: "every 1h", enabled: false })!;
+      expect(updated.repeat).toBeNull();
+      expect(updated.completedRuns).toBe(0);
+      expect(updated.state).toBe("paused");
+      expect(updated.enabled).toBe(false);
+    });
+
     test("rejects unknown job_id", () => {
       const jobs: CronJob[] = [];
       const result = updateJob(jobs, "nonexistent", { name: "X" });

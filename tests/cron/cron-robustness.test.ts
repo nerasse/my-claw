@@ -709,3 +709,43 @@ describe("conversation_search is a switch a job turns on", () => {
     expect((await loadJobs())[0]!.conversations).toBeUndefined();
   });
 });
+
+describe("changing a job's schedule kind", () => {
+  test("a one-shot turned recurring runs twice, through the tool that changed it", async () => {
+    const ctl = controllableRouter();
+    const scheduler = new CronScheduler(ctl.router, sessions(), config(), () => ({}));
+    const tool = createCronTool(scheduler, toolContext());
+    const job = due(createJob({
+      name: "once", prompt: "p", schedule: "30m",
+      origin: { platform: "my-claw-app", chatId: "neras", threadId: "t1" }, deliver: "local",
+    }));
+    await saveJobs([job]);
+    const first = scheduler.tick();
+    await until(() => ctl.started.length === 1);
+    ctl.finish(ctl.started[0]!, "[SILENT] rien");
+    await first;
+    const done = (await loadJobs())[0]!;
+    expect(done.state).toBe("completed");
+    expect(done.repeat).toBe(1);
+    expect(done.completedRuns).toBe(1);
+
+    const updated = await tool.execute({ action: "update", job_id: done.id, schedule: "every 1h" });
+    expect(updated.success).toBe(true);
+    const recurring = (await loadJobs())[0]!;
+    expect(recurring.repeat).toBeNull();
+    expect(recurring.completedRuns).toBe(0);
+    expect(recurring.state).toBe("scheduled");
+    expect(recurring.enabled).toBe(true);
+
+    // Its next occurrence comes due: it must run, and stay scheduled after it.
+    await mutateJobs((jobs) => { jobs[0]!.nextRunAt = new Date(Date.now() - 1000).toISOString(); });
+    const second = scheduler.tick();
+    await until(() => ctl.started.length === 2);
+    ctl.finish(ctl.started[1]!, "[SILENT] rien");
+    await second;
+    const after = (await loadJobs())[0]!;
+    expect(after.completedRuns).toBe(1);
+    expect(after.state).toBe("scheduled");
+    expect(after.enabled).toBe(true);
+  });
+});

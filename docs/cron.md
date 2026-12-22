@@ -181,6 +181,16 @@ Two jobs of the same workspace can now overlap. Each run is told in its prompt w
 its workspace is running, and to re-read a file right before changing it with a targeted edit:
 neither can see the other's edits coming, and that is what keeps one from writing over the other.
 
+### Editing a schedule recomputes its count
+
+`repeat` belongs to the schedule's kind: a one-shot job is born with `repeat = 1`, a recurring one
+with `repeat = null`. `updateJob` used to change the schedule without touching it, so a one-shot
+turned recurring completed after its very next run while still counting the old `completedRuns`.
+When the kind changes, `repeat` is recomputed for the new kind, `completedRuns` goes back to 0 and
+the next run is computed from now (not from the old cadence's `lastRunAt`, which could land in the
+past outside the grace window). A job that had completed is put back on the clock when the caller
+did not say `enabled: false` in the same update.
+
 ### A long run is announced, not stopped
 
 The weekly research of 2026-09-27 died at the thirty-minute wall with six sub-agents mid-pass,

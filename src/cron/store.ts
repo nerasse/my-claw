@@ -270,6 +270,9 @@ export interface UpdateJobParams {
 export function updateJob(jobs: CronJob[], jobId: string, updates: UpdateJobParams): CronJob | null {
   const job = jobs.find((j) => j.id === jobId);
   if (!job) return null;
+  // Captured before the enabled block below can flip the state: a completed job whose schedule
+  // kind changes is a new cadence, and it must come back to life, not stay switched off.
+  const wasCompleted = job.state === "completed";
 
   if (updates.name !== undefined) job.name = updates.name;
   if (updates.prompt !== undefined) job.prompt = updates.prompt;
@@ -310,8 +313,24 @@ export function updateJob(jobs: CronJob[], jobId: string, updates: UpdateJobPara
     else delete job.timeoutMs;
   }
   if (updates.schedule !== undefined) {
-    job.schedule = parseSchedule(updates.schedule);
-    job.nextRunAt = computeNextRun(job.schedule, job.lastRunAt ?? undefined);
+    const next = parseSchedule(updates.schedule);
+    const kindChanged = next.kind !== job.schedule.kind;
+    job.schedule = next;
+    if (kindChanged) {
+      // `repeat` belonged to the old kind: a one-shot was born with repeat=1, so a job turned
+      // recurring completed after its very next run while still counting from the one-shot's
+      // completedRuns (2026-12-22). The new cadence starts from now, not from the old one's
+      // lastRunAt, which would put the next run in the past outside getDueJobs' grace window.
+      job.repeat = next.kind === "once" ? 1 : null;
+      job.completedRuns = 0;
+      job.nextRunAt = computeNextRun(next);
+      if (wasCompleted && updates.enabled === undefined) {
+        job.enabled = true;
+        job.state = "scheduled";
+      }
+    } else {
+      job.nextRunAt = computeNextRun(next, job.lastRunAt ?? undefined);
+    }
   }
 
   return job;
