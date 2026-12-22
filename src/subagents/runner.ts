@@ -22,6 +22,7 @@ import { continuable, lastAnswer } from "../sessions/resume.ts";
 import { pinModelOf, rootSessionOf, waitsForQuotaOf } from "../sessions/siphon.ts";
 import { pathOf, type Entry, type ToolEntry } from "../sessions/log.ts";
 import { log } from "../utils/logger.ts";
+import { SILENT_MARKER } from "../utils/silent.ts";
 import type { SessionManager } from "../sessions/manager.ts";
 import { hooks } from "../hooks/index.ts";
 import { isAbort } from "../core/aborted.ts";
@@ -310,6 +311,8 @@ export function returnText(notice: SubAgentReturn): string {
     "</subagent>",
     "",
     "This is a report from a sub-agent you launched, not a message from the owner. Continue with what it makes possible, or tell the owner what it returned.",
+    "",
+    `If there is nothing the owner needs to hear, start your answer with ${SILENT_MARKER}: the turn still lands, without a push notification.`,
   ].join("\n");
 }
 

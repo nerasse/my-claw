@@ -9,6 +9,7 @@ import type { UnifiedMessage } from "../channels/types.ts";
 import { hooks } from "../hooks/index.ts";
 import { cleanNotificationText, type PublishOutcome, type PushNotification } from "./push.ts";
 import { targetOfSession } from "./target.ts";
+import { isSilentAnswer } from "../utils/silent.ts";
 
 export interface RunNotificationDeps {
   titleOf: (sessionId: string, fallback: string) => Promise<string>;
@@ -41,6 +42,11 @@ export function registerRunNotifications(deps: RunNotificationDeps): () => void 
   on("message:route:complete", ({ message, sessionId, response, durationMs }) => {
     const run = conversationRun(message, sessionId);
     if (!run) return;
+    // A turn a machine opened (a cron follow-up, a job notice, a sub-agent return) is work the
+    // owner did not start: its answer still lands in the thread, and only a real report rings -
+    // `[SILENT]` means the agent had nothing to tell him (docs/notifications.md). An error notifies
+    // always (`message:route:error` below).
+    if (message.from && isSilentAnswer(response)) return;
     void threadTitle(sessionId, message.text).then((title) =>
       publishNotification(
         {

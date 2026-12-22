@@ -143,6 +143,11 @@ Règles :
 
 - **Job silencieux** (`[SILENT]`) : pas de notification, comme pas de livraison : la sortie est
   supprimée par choix.
+- **Tour ouvert par une machine** (`message.from` : follow-up de cron, fin de job, retour de
+  sous-agent) : son reflet dans le fil est du travail que l'owner n'a pas déclenché, donc une
+  réponse qui commence par `[SILENT]` n'envoie aucune notification « Run finished » ; le texte
+  reste dans le fil. Une **erreur notifie toujours** (`message:route:error`). Un tour de l'owner
+  n'est jamais filtré par `[SILENT]`.
 - **Session ouverte au premier plan** : l'app envoie en continu son état
   (`notifications.state { foreground, threadId }` sur chaque changement AppState/thread
   actif). Le serveur **saute** la notification de run de session pour un device qui est au

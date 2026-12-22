@@ -3139,8 +3139,8 @@ async function main() {
   // A job with `followUp` hands its report to the conversation as the owner's next turn, through
   // the same door as a sub-agent's hand-back: a conversation at rest opens a run, one in flight
   // parks it in its mailbox (docs/cron.md).
-  cronScheduler.handOver = async (target, text) =>
-    myClawAppRef ? myClawAppRef.deliverOwnerTurn(target.chatId, target.threadId ?? "default", text) : false;
+  cronScheduler.handOver = async (target, text, origin) =>
+    myClawAppRef ? myClawAppRef.deliverOwnerTurn(target.chatId, target.threadId ?? "default", text, origin) : false;
   // A delivered result goes into the conversation's history, so it reads back on reload and reaches
   // a phone that was asleep, and into its context: asked about the report afterwards, the
   // conversation's agent has read it (owner, 2026-10-05). Filed, not handed over: nothing runs.

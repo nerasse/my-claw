@@ -64,3 +64,30 @@ test("a conversation's run opens that conversation", async () => {
   await settle();
   expect(sent.map(linkOfSent)).toEqual(["myclaw://thread/t-9", "myclaw://thread/t-9"]);
 });
+
+test("a turn a machine opened stays silent when its answer is [SILENT], and rings on a real report", async () => {
+  const followUp = { ...message("my-claw-app", "t-9"), from: { label: "veille", kind: "cron" as const, cadence: "every 1h" } };
+  const jobNotice = { ...message("my-claw-app", "t-9"), from: { sessionId: "job-0a1b2c3d", label: "build", kind: "job" as const } };
+  const childReturn = { ...message("my-claw-app", "t-9"), from: { sessionId: "subagent/eyes", label: "eyes", kind: "return" as const } };
+  const session = "my-claw-app/thread/neras/t-9";
+
+  hooks.emit("message:route:complete", { message: followUp, sessionId: session, response: "[SILENT] nothing new", durationMs: 1000 });
+  hooks.emit("message:route:complete", { message: jobNotice, sessionId: session, response: "\n  [SILENT] exit 0", durationMs: 1000 });
+  hooks.emit("message:route:complete", { message: childReturn, sessionId: session, response: "[SILENT]", durationMs: 1000 });
+  await settle();
+  expect(sent).toHaveLength(0);
+
+  hooks.emit("message:route:complete", { message: followUp, sessionId: session, response: "Workspace mis à jour.", durationMs: 1000 });
+  hooks.emit("message:route:complete", { message: jobNotice, sessionId: session, response: "Build passed.", durationMs: 1000 });
+  await settle();
+  expect(sent.map(linkOfSent)).toEqual(["myclaw://thread/t-9", "myclaw://thread/t-9"]);
+});
+
+test("a machine turn that failed notifies, and an owner turn is never gated by [SILENT]", async () => {
+  const session = "my-claw-app/thread/neras/t-9";
+  const followUp = { ...message("my-claw-app", "t-9"), from: { label: "veille", kind: "cron" as const } };
+  hooks.emit("message:route:error", { message: followUp, sessionId: session, error: new Error("boom"), durationMs: 5 });
+  hooks.emit("message:route:complete", { message: message("my-claw-app", "t-9"), sessionId: session, response: "[SILENT] the owner typed this", durationMs: 5 });
+  await settle();
+  expect(sent.map(linkOfSent)).toEqual(["myclaw://thread/t-9", "myclaw://thread/t-9"]);
+});

@@ -601,6 +601,20 @@ describe("follow-up: the conversation handles the report", () => {
     updateJob(jobs, id, { name: "x" });
     expect("followUp" in jobs[0]!).toBe(false);
   });
+
+  test("the turn carries the job it came from, and the way to stay quiet", async () => {
+    const h = harness();
+    const origins: unknown[] = [];
+    h.scheduler.handOver = async (target, text, origin) => {
+      h.turns.push({ target, text });
+      origins.push(origin);
+      return true;
+    };
+    await runOnce(h, createJob({ name: "veille", prompt: "p", schedule: "every 1h", origin, deliver: "origin", followUp: true }));
+    const runId = h.ctl.started[0]!.replace(/^(\w+)\//, "cron-").replace(/\//, "-");
+    expect(origins).toEqual([{ job: "veille", cadence: "every 1h", runId }]);
+    expect(h.turns[0]!.text).toContain("[SILENT]");
+  });
 });
 
 describe("delivery", () => {

@@ -85,7 +85,10 @@ conversation's workspace, with everything that conversation has -- works on it.
   still go out in a frame of their own, a turn carrying text only.
 - **The same door as a sub-agent's hand-back** (`deliverOwnerTurn`): a conversation at rest opens a
   run, one with a run in flight takes it into that run's mailbox, exactly like a message the owner
-  sends while it works. No second notion of a queued turn.
+  sends while it works. No second notion of a queued turn. The turn carries `from: { kind: "cron",
+  label, cadence, runId }` and goes out live as `chat.cron.delivery`, so the owner sees the delivery
+  card, not a message he supposedly typed (owner, 2026-12-22). Its answer is a turn the machine
+  opened: starting it with `[SILENT]` sends no push notification (docs/notifications.md).
 - **The instruction is the job's** (`followUpPrompt`), so a mail check and an offer watch can ask for
   different things. Absent, `DEFAULT_FOLLOW_UP` asks to act on the report in the conversation's
   workspace. The rules of that workspace (its AGENTS.md) still decide what may be done: a turn from a

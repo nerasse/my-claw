@@ -1,3 +1,15 @@
+/** Who wrote a turn that was not the owner. `kind` decides how the thread draws it. */
+export interface TurnOrigin {
+  sessionId?: string;
+  label: string;
+  kind?: "send" | "return" | "cron" | "job";
+  status?: string;
+  /** A cron turn's schedule, as the job declares it. */
+  cadence?: string;
+  /** A cron turn's run, as a thread id the card can open. */
+  runId?: string;
+}
+
 export interface UnifiedMessage {
   id: string;
   platform: "cron" | "my-claw-app";
@@ -26,11 +38,12 @@ export interface UnifiedMessage {
    */
   resume?: boolean;
   /**
-   * Set when the turn came from another agent rather than the owner: a background sub-agent's
-   * return, or a report a sub-agent handed back. Stamped on the log entry, so a reopened thread
-   * still knows this was not the owner speaking (docs/subagents.md).
+   * Set when the turn came from a machine rather than the owner: a background sub-agent's return,
+   * a report a sub-agent handed back, a background job's notice, or a cron follow-up. Stamped on
+   * the log entry, so a reopened thread still knows this was not the owner speaking
+   * (docs/subagents.md, docs/cron.md).
    */
-  from?: { sessionId: string; label: string; kind: "send" | "return" | "job"; status?: string };
+  from?: TurnOrigin;
   raw: unknown;
 }
 

@@ -21,6 +21,7 @@ import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { SESSIONS_DIR, sessionDir } from "../sessions/paths.ts";
 import { log } from "../utils/logger.ts";
+import { SILENT_MARKER } from "../utils/silent.ts";
 
 export type JobStatus = "running" | "done" | "failed" | "killed" | "lost";
 
@@ -115,6 +116,8 @@ export function jobNoticeText(record: JobRecord, tail: string): string {
     "</job>",
     "",
     `This is the end of a background job you started, not a message from the owner. Read the rest with \`job action=output id=${record.id}\` when you need it.`,
+    "",
+    `If there is nothing the owner needs to hear, start your answer with ${SILENT_MARKER}: the turn still lands, without a push notification.`,
   ].join("\n");
 }
 

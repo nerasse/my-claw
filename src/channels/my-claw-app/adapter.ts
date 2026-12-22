@@ -15,6 +15,7 @@ import type {
   ToolApprovalRequest,
   UnifiedMessage,
   ChatLocation,
+  TurnOrigin,
 } from "../types.ts";
 import type { MyClawAppChannelConfig } from "../../core/config.ts";
 import { readAppVersion } from "../../core/diagnostics.ts";
@@ -65,6 +66,13 @@ import { currentRunId } from "../../utils/run-context.ts";
 import { extractMediaRefs, stripMediaRefs, mediaTypeForPath } from "../../utils/media.ts";
 import { commandsFor } from "../commands-catalog.ts";
 import { redactCommandArgs } from "../command-log.ts";
+
+/** What a scheduled job's follow-up hands over: the job, its cadence and the run it came from. */
+export interface OwnerTurnOrigin {
+  job: string;
+  cadence: string;
+  runId?: string;
+}
 
 /** What this channel advertises and what it intercepts, from one list so they cannot diverge. */
 const APP_COMMANDS = commandsFor("my-claw-app");
@@ -3050,15 +3058,34 @@ export class MyClawAppAdapter implements ChannelAdapter {
    * Used by the sub-agent hand-back: a sub-agent's answer reaches its parent only because a tool
    * call is awaiting it, and when the owner is the one chatting nothing is
    * -- docs/subagent-navigation.md, "Constraint 3".
+   *
+   * `origin` marks the turn as a machine's rather than the owner's: a scheduled job's follow-up
+   * arrives as its delivery card, live and on reload, and the run it opens knows it was not typed
+   * (docs/cron.md, docs/notifications.md).
    */
-  async deliverOwnerTurn(owner: string, threadId: string, text: string): Promise<boolean> {
+  async deliverOwnerTurn(owner: string, threadId: string, text: string, origin?: OwnerTurnOrigin): Promise<boolean> {
     const safe = sanitizeThreadId(threadId);
     if (!safe || !this.messageHandler || !text.trim()) return false;
     const id = crypto.randomUUID();
     const ts = new Date().toISOString();
     // Every window, sender included: no device drew this one, so there is no bubble to avoid
-    // duplicating -- the opposite of `echoUserMessage`.
-    this.broadcast(owner, { type: "chat.user", threadId: safe, id, text, ts });
+    // duplicating -- the opposite of `echoUserMessage`. A follow-up goes out as the delivery card
+    // the reopened thread will draw from the log entry's `from`.
+    if (origin) {
+      this.broadcast(owner, {
+        type: "chat.cron.delivery",
+        threadId: safe,
+        id,
+        text,
+        ts,
+        attachments: [],
+        job: origin.job,
+        cadence: origin.cadence,
+        ...(origin.runId ? { runId: origin.runId } : {}),
+      });
+    } else {
+      this.broadcast(owner, { type: "chat.user", threadId: safe, id, text, ts });
+    }
     this.dispatchTurn({
       id,
       platform: "my-claw-app",
@@ -3071,6 +3098,16 @@ export class MyClawAppAdapter implements ChannelAdapter {
       isForwarded: false,
       threadId: safe,
       sessionScope: "per-user",
+      ...(origin
+        ? {
+            from: {
+              label: origin.job,
+              kind: "cron" as const,
+              cadence: origin.cadence,
+              ...(origin.runId ? { runId: origin.runId } : {}),
+            },
+          }
+        : {}),
       raw: { type: "chat.send", id, threadId: safe },
     }, (err) => {
       void myClawAppLog("error", "delivered turn failed", { owner, threadId: safe, error: String(err) });
@@ -3090,7 +3127,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
     threadId: string,
     text: string,
     display: string,
-    from: { sessionId: string; label: string; kind: "send" | "return" | "job"; status?: string },
+    from: TurnOrigin & { sessionId: string },
     attachments: Attachment[],
   ): Promise<boolean> {
     const safe = sanitizeThreadId(threadId);

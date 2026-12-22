@@ -32,7 +32,7 @@ import { log } from "../utils/logger.ts";
 import { spillToolOutput } from "../sessions/tool-output.ts";
 import type { SessionLog, Entry, PhaseEntry, ToolEntry, UserEntry } from "../sessions/log.ts";
 import type { SessionAttachment } from "../sessions/store.ts";
-import type { ChatLocation } from "../channels/types.ts";
+import type { ChatLocation, TurnOrigin } from "../channels/types.ts";
 import type { ProviderMeta } from "../llm/provider.ts";
 import { isToolName } from "../llm/provider.ts";
 
@@ -220,7 +220,7 @@ export class RunRecorder {
     attachments?: SessionAttachment[];
     location?: ChatLocation;
     transcripts?: Record<string, string>;
-    from?: { sessionId: string; label: string; kind?: "send" | "return" | "job"; status?: string };
+    from?: TurnOrigin;
   }): UserEntry {
     const entry = this.entries.append<UserEntry>({
       type: "user",

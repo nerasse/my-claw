@@ -24,8 +24,7 @@ import { parseDurationMs } from "../utils/duration.ts";
 import { sessionLogOf } from "../sessions/log-access.ts";
 import type { CronDelivery } from "../sessions/log.ts";
 import { continuable } from "../sessions/resume.ts";
-
-const SILENT_MARKER = "[SILENT]";
+import { SILENT_MARKER, isSilentAnswer } from "../utils/silent.ts";
 
 /**
  * No wall by default: a long run is announced, and the owner stops it. A thirty-minute wall killed
@@ -74,7 +73,14 @@ export type CronDeliveryJournal = (
 ) => Promise<void>;
 
 /** Hands a report to a conversation as its next turn; false when the channel could not take it. */
-export type CronHandOver = (target: CronDeliveryTarget, text: string) => Promise<boolean>;
+export type CronHandOver = (target: CronDeliveryTarget, text: string, origin: CronFollowUpOrigin) => Promise<boolean>;
+
+/** The job a follow-up turn came from: the thread keeps saying so (docs/cron.md). */
+export interface CronFollowUpOrigin {
+  job: string;
+  cadence: string;
+  runId?: string;
+}
 
 /** What a follow-up turn asks when its job says nothing of its own. */
 export const DEFAULT_FOLLOW_UP =
@@ -82,7 +88,16 @@ export const DEFAULT_FOLLOW_UP =
 
 /** The turn a follow-up hands over: the report, then what to do with it. */
 export function followUpTurn(job: Pick<CronJob, "name" | "followUpPrompt">, result: string): string {
-  return `[Cron: ${job.name}]\n\n${result}\n\n---\n${job.followUpPrompt ?? DEFAULT_FOLLOW_UP}`;
+  return [
+    `[Cron: ${job.name}]`,
+    "",
+    result,
+    "",
+    "---",
+    job.followUpPrompt ?? DEFAULT_FOLLOW_UP,
+    "",
+    `If there is nothing the owner needs to hear, start your answer with ${SILENT_MARKER}: the turn still lands here, without a push notification.`,
+  ].join("\n");
 }
 
 interface RunningJob {
@@ -450,7 +465,7 @@ export class CronScheduler {
         void log("warn", "cron output save failed", { jobId: job.id, error: String(err) });
       });
 
-      const silent = responseText.startsWith(SILENT_MARKER);
+      const silent = isSilentAnswer(responseText);
       if (silent) {
         hooks.emit("cron:job:end", { jobId: job.id, jobName: job.name, sessionId, success: true, silent: true, durationMs: Date.now() - jobStartedAt });
         void log("info", "cron job silent", { jobId: job.id, jobName: job.name });
@@ -630,8 +645,16 @@ export class CronScheduler {
     // The report as the conversation's next turn: one bubble, which its agent then answers. The
     // turn is written to the log by the run it opens, so no note goes with it. Refused, it falls
     // back to the note below rather than lose the report.
+    // `runId` is the run's own thread: the card is a door to it, the same way a launch card opens
+    // the agent it started. It rides the log entry too, so the door is still there after a reload.
+    const runThread = target.platform === "my-claw-app" ? cronSessionToThread(sessionId) : null;
     if (job.followUp && this.handOver) {
-      const handed = await this.handOver(target, followUpTurn(job, result)).catch((err) => {
+      const origin: CronFollowUpOrigin = {
+        job: job.name,
+        cadence: job.schedule.display,
+        ...(runThread ? { runId: runThread } : {}),
+      };
+      const handed = await this.handOver(target, followUpTurn(job, result), origin).catch((err) => {
         void log("warn", "cron follow-up could not be handed over", { jobId: job.id, error: String(err) });
         return false;
       });
@@ -643,10 +666,7 @@ export class CronScheduler {
     }
 
     const text = `[Cron: ${job.name}]\n\n${result}`;
-    // `runId` is the run's own thread: the card is a door to it, the same way a launch card opens
-    // the agent it started. It rides the log entry too, so the door is still there after a reload.
     // A run whose id the channel has no thread for (another platform's cron) carries no door.
-    const runThread = target.platform === "my-claw-app" ? cronSessionToThread(sessionId) : null;
     const delivery = {
       job: job.name,
       cadence: job.schedule.display,

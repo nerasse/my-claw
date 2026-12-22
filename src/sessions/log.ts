@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { MY_CLAW_DIR } from "../core/config.ts";
 import { log } from "../utils/logger.ts";
-import type { ChatLocation } from "../channels/types.ts";
+import type { ChatLocation, TurnOrigin } from "../channels/types.ts";
 import type { SessionAttachment, SessionSubAgentAction, SessionSubAgentState, SessionSubAgentStatus } from "./store.ts";
 import { repairBranches } from "./branches.ts";
 import { ENTRIES_FILE, META_FILE, sessionDir } from "./paths.ts";
@@ -89,11 +89,11 @@ export interface UserEntry extends EntryBase {
   location?: ChatLocation;
   transcripts?: Record<string, string>;
   /**
-   * Set when the turn came from another agent rather than a human: a model-driven `send`, a
-   * hand-back, or a background sub-agent's return. `kind` tells the last one apart, so the display
-   * draws a card where it would otherwise show the owner's own words.
+   * Set when the turn came from a machine rather than a human: a model-driven `send`, a
+   * hand-back, a background sub-agent's return, a job notice, or a cron follow-up. `kind` tells
+   * them apart, so the display draws a card where it would otherwise show the owner's own words.
    */
-  from?: { sessionId: string; label: string; kind?: "send" | "return" | "job"; status?: string };
+  from?: TurnOrigin;
 }
 
 export interface PhaseEntry extends EntryBase {
