@@ -346,6 +346,9 @@ function jobStartedText(record: JobRecord): string {
     `Started as job ${record.id}${pid} in the background.`,
     `Its output goes to ${record.outputPath}, and you will get a <job> message when it finishes.`,
     "Do not sleep, poll or duplicate its work: continue with something else, or end your turn and let the notice wake you.",
+    ...(record.detached
+      ? ["It is detached: a Stop on this conversation leaves it running. `job kill` still stops it."]
+      : []),
     "",
     `[job id: ${record.id}]`,
   ].join("\n");
@@ -356,10 +359,11 @@ export const bashTool: Tool = {
   description:
     "Execute a shell command. A command still running after 2 minutes becomes a background job of " +
     "this conversation (or at once with `background: true`): it keeps running, its output goes to a " +
-    "file, and you get a <job> message when it finishes. `timeout` is the command's own wall in " +
-    "milliseconds (up to 3600000): a shorter one kills it, a longer one is how far the job may run. " +
-    "A search (grep, rg, git grep) that finds nothing, or a diff that finds differences, exits 1: " +
-    "that is reported as a success, with the exit noted.",
+    "file, and you get a <job> message when it finishes. `detached: true` starts such a job so a " +
+    "Stop on this conversation leaves it running (job kill still stops it). `timeout` is the " +
+    "command's own wall in milliseconds (up to 3600000): a shorter one kills it, a longer one is " +
+    "how far the job may run. A search (grep, rg, git grep) that finds nothing, or a diff that " +
+    "finds differences, exits 1: that is reported as a success, with the exit noted.",
   parameters: {
     type: "object",
     properties: {
@@ -376,6 +380,10 @@ export const bashTool: Tool = {
         type: "boolean",
         description: "Start it as a background job and return at once, for a server or a long build.",
       },
+      detached: {
+        type: "boolean",
+        description: "Start it as a background job that survives a Stop on this conversation: it keeps running and stays visible and killable with the job tool.",
+      },
       yieldMs: {
         type: "number",
         description: "How long this call waits before handing the command to a job (default 120000).",
@@ -391,7 +399,8 @@ export const bashTool: Tool = {
     const signal = args["__signal"] as AbortSignal | undefined;
     rethrowIfAborted(undefined, signal);
     const sessionId = strOpt(args, "__sessionId") ?? "";
-    const background = bool(args, "background", false);
+    const detached = bool(args, "detached", false);
+    const background = bool(args, "background", false) || detached;
     if (background && !sessionId) {
       return { success: false, output: "", error: "background needs a conversation to own the job." };
     }
@@ -456,7 +465,8 @@ export const bashTool: Tool = {
         stopHit = true;
         killWithEscalation();
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      // A detached job was asked to outlive a Stop: the run's abort signal must not reach it.
+      if (!detached) signal?.addEventListener("abort", onAbort, { once: true });
 
       // Drain stdout and stderr concurrently: reading stdout to EOF first can deadlock a child
       // that floods stderr past the pipe buffer. With onProgress, each stream is read chunk by
@@ -548,6 +558,7 @@ export const bashTool: Tool = {
             label: command,
             pid: proc.pid,
             kill: killWithEscalation,
+            ...(detached ? { detached: true } : {}),
           });
         } catch (err) {
           // No record means no reader and no stop: better to kill what we started than to leave a

@@ -91,6 +91,40 @@ describe("bash hands a long command to a job", () => {
     expect(end.seen).toHaveLength(0);
   });
 
+  test("a detached job outlives a Stop, and job kill is still what stops it", async () => {
+    const s = session("detached");
+    const settledDown = settled();
+    jobs.setSink(settledDown.sink);
+    const controller = new AbortController();
+
+    const started = await bashTool.execute({ command: "sleep 30", detached: true, __sessionId: s, __signal: controller.signal });
+    expect(started.success).toBe(true);
+    expect(started.output).toContain("detached");
+    const id = JOB_ID.exec(started.output)?.[0] ?? "";
+    controller.abort();
+    // The other door a Stop closes: killSession leaves a detached job running.
+    await jobs.killSession(s);
+    const read = await jobs.output(s, id, { waitMs: 0 });
+    expect(read?.record.status).toBe("running");
+    expect(read?.record.detached).toBe(true);
+
+    const killed = await jobTool.execute({ action: "kill", id, __sessionId: s });
+    expect(killed.success).toBe(true);
+    const outcome = await jobs.output(s, id, { waitMs: 3000 });
+    expect(outcome?.record.status).toBe("killed");
+  });
+
+  test("a Stop kills a normal job through killSession", async () => {
+    const s = session("stop-session");
+    const settledDown = settled();
+    jobs.setSink(settledDown.sink);
+    const started = await bashTool.execute({ command: "sleep 30", background: true, __sessionId: s });
+    const id = JOB_ID.exec(started.output)?.[0] ?? "";
+    expect(await jobs.killSession(s)).toBe(1);
+    const outcome = await jobs.output(s, id, { waitMs: 3000 });
+    expect(outcome?.record.status).toBe("killed");
+  });
+
   test("the wall still kills, and the record says which wall", async () => {
     const s = session("wall");
     const end = settled();

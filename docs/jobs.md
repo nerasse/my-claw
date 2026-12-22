@@ -57,8 +57,11 @@ session owns, and the end is pushed into the conversation, never polled.**
    flight when there is one. The card is the return card, marked `job`.
 5. **No polling.** The launch text, the notice and the `job` tool all say it. A model that sleeps
    in a loop to watch a job is the freeze this replaced, one level up.
-6. **Stop takes it.** A Stop on the conversation kills its jobs, backgrounded or not; the output
-   stays. A job's own `kill` is the `job` tool. The process group and the memory scope are the ones
+6. **Stop takes it, unless it was detached.** A Stop on the conversation kills its jobs,
+   backgrounded or not; the output stays. `detached: true` on `bash` is the explicit exception: the
+   job survives a Stop, stays in `job list` and `job kill` is still what stops it (a two-hour
+   qualification should not die because the owner pressed Stop on something else). A job's own
+   `kill` is the `job` tool. The process group and the memory scope are the ones
    `docs/bash-limits.md` builds.
 7. **A restart is honest.** The record is one small JSON per job under the session. At boot
    `jobs.reconcile()` walks the tree and marks every `running` record `lost` with the reason: the
@@ -71,7 +74,7 @@ session owns, and the end is pushed into the conversation, never polled.**
 | file | role |
 |---|---|
 | `src/core/jobs.ts` | the registry: records, output, settle, kill, list, reconcile, the notice text |
-| `src/tools/bash.ts` | the yield, the hand-off, the wall, the file sink |
+| `src/tools/bash.ts` | the yield, the hand-off, the wall, the file sink, `detached` |
 | `src/tools/job.ts` | the model's door: `output`, `list`, `kill` |
 | `src/index.ts` | the sink into the conversation, Stop, the "still working" count |
 | `src/components/SubAgentReturn.tsx` (app) | the card, with `mark: 'job'` |

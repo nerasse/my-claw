@@ -23,8 +23,9 @@ function statusLine(record: JobRecord, now = Date.now()): string {
       : `${(elapsed / 3_600_000).toFixed(1)} h`;
   const exit = record.exitCode === undefined || record.exitCode === null ? "" : `, exit ${record.exitCode}`;
   const signal = record.signal ? `, ${record.signal}` : "";
+  const detached = record.detached ? ", detached" : "";
   const note = record.note ? `, ${record.note}` : "";
-  return `[job ${record.id} ${record.status}${exit}${signal}, ${span}${note}]`;
+  return `[job ${record.id} ${record.status}${exit}${signal}, ${span}${detached}${note}]`;
 }
 
 function listLine(record: JobRecord): string {
@@ -37,7 +38,8 @@ export const jobTool: Tool = {
   description:
     "Read or stop a background job. A command that outlived its call became one, and you are told " +
     "with a <job> message when it finishes: collect it with `output`, never by waiting on it. " +
-    "`list` shows this conversation's jobs, `kill` stops one you no longer need.",
+    "`list` shows this conversation's jobs, `kill` stops one you no longer need (a detached job " +
+    "survives a Stop on the conversation, and `kill` is what ends it).",
   parameters: {
     type: "object",
     properties: {

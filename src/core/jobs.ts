@@ -33,6 +33,8 @@ export interface JobRecord {
   /** What the call was, for a reader: the command line of a bash call, a task otherwise. */
   label: string;
   pid?: number;
+  /** Started with `detached: true`: a Stop on its conversation leaves it running; `job kill` stops it. */
+  detached?: boolean;
   startedAt: number;
   endedAt?: number;
   lastOutputAt: number;
@@ -51,6 +53,8 @@ export interface JobStart {
   tool: string;
   label: string;
   pid?: number;
+  /** Survives `killSession` (a Stop on the conversation); still listed and killable by id. */
+  detached?: boolean;
   /** How to stop it. Absent for work that has no process of its own. */
   kill?: () => void;
 }
@@ -223,6 +227,7 @@ export class JobRegistry {
       tool: input.tool,
       label: input.label,
       ...(input.pid !== undefined ? { pid: input.pid } : {}),
+      ...(input.detached ? { detached: true } : {}),
       startedAt: Date.now(),
       lastOutputAt: Date.now(),
       status: "running",
@@ -301,11 +306,14 @@ export class JobRegistry {
     return job.record;
   }
 
-  /** A Stop takes the conversation's work with it, backgrounded or not. */
+  /** A Stop takes the conversation's work with it, backgrounded or not; a detached job is the exception. */
   async killSession(sessionId: string): Promise<number> {
     let killed = 0;
     for (const job of [...this.live.values()]) {
       if (job.record.sessionId !== sessionId || !job.running) continue;
+      // Detached means the caller asked for this one to outlive a Stop: it stays in `job list`
+      // and `job kill` is still the one door that stops it.
+      if (job.record.detached === true) continue;
       killed += 1;
       if (job.kill()) continue;
       // Work with no process of its own has nothing to signal: it ends here, and its record must
