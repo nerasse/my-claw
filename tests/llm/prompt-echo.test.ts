@@ -210,6 +210,13 @@ Je vois : les mails sont ici, donc traiter ici est plus simple.`;
     expect(promptEchoIn('[Video]: [Frame extraction failed: boom]')).toBe("the transcript line of a turn");
   });
 
+  test("the note it writes under a transcript", () => {
+    expect(promptEchoIn("[Voice note transcribed automatically: small errors are possible; check names, numbers and quotes when they matter.]")).toBe(
+      "the transcription note of a turn",
+    );
+    expect(promptEchoIn("Le préprocesseur ajoute [Voice note transcribed automatically: small errors are possible.]")).toBeUndefined();
+  });
+
   test("the attachment block it appends to that turn", () => {
     const leaked = `[Attachments]
 - audio: /home/neras/.my-claw/files/a/c6606af6__voice-2026-11-21T14-42-07.weba (3203 ms)

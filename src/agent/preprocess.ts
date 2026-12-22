@@ -30,6 +30,33 @@ interface PreprocessRunState {
 
 export const ATTACHMENT_HEADING = "[Attachments]";
 export const LOCATION_HEADING = "[Shared location]";
+/**
+ * What the model reads under a transcribed voice note: the words came from speech-to-text, not
+ * from the owner's keyboard, so small errors are normal. Stored with the turn (every later
+ * request replays it) and stripped from every screen -- display.ts, conversation titles -- so it
+ * stays a note to the model, never a line the owner sees.
+ */
+export const TRANSCRIPT_NOTE =
+  "[Voice note transcribed automatically: small errors are possible; check names, numbers and quotes when they matter.]";
+
+/**
+ * The words a stored turn says, without the transcript envelope: an `[Audio]: "..."` line hands
+ * its words back and the note above goes. For readers that name a turn from its first text
+ * (conversation titles); the chat bubble instead drops the transcript line, its player carrying
+ * the words.
+ */
+export function stripTranscriptEnvelope(text: string): string {
+  return text
+    .split("\n\n")
+    .map((paragraph) => {
+      const trimmed = paragraph.trim();
+      if (trimmed === TRANSCRIPT_NOTE) return "";
+      const quoted = /^\[Audio(?: \d+)?\]: "([\s\S]*)"$/.exec(trimmed);
+      return quoted ? quoted[1]! : paragraph;
+    })
+    .filter((part) => part.trim() !== "")
+    .join("\n\n");
+}
 
 function compactLocationText(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -284,6 +311,12 @@ export class MessagePreprocessor {
           });
         }
       }
+    }
+
+    // One note per turn, after the transcripts it qualifies: the model must read the words as an
+    // automatic transcription, not as the owner's verbatim quote.
+    if (transcriptions.length > 0) {
+      message.text = `${message.text}\n\n${TRANSCRIPT_NOTE}`;
     }
 
     const combinedText = transcriptions.join(" ");

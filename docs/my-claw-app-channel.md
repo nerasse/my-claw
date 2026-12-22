@@ -954,7 +954,12 @@ echo, and the `[Audio]: "..."` rewrite are shared channel-agnostic code.
 The transcript comes back as `chat.transcript`, addressed to the `chat.send` id the device
 generated, with one entry per recording keyed by attachment id, so each note renders its own
 words. A message can carry several: the mic stays available while there is no text, and the
-`[Audio 1]`, `[Audio 2]` labels in the stored turn keep them apart in the prompt too. Other channels would get the
+`[Audio 1]`, `[Audio 2]` labels in the stored turn keep them apart in the prompt too. Under the
+last transcript the preprocessor appends one line the model reads and the screen never shows
+(`TRANSCRIPT_NOTE`): the words are an automatic transcription, small errors are possible, check
+names, numbers and quotes when they matter. It is stored with the turn so every later request
+replays it, and `displayOf` strips it along with the `[Audio]:` marker; conversation titles unmask
+the words instead of printing the envelope. Other channels would get the
 same text as an echo message (`voice.stt.echoFormat`); here that echo is dropped, because a
 standalone turn quoting the bubble above it says the same thing twice and pushes the conversation
 apart. A take that failed has no transcript, so its warning still arrives as a message.
@@ -1018,7 +1023,8 @@ nothing left to open.
 A replayed voice note is rebuilt to match the live bubble rather than the storage format. The
 turn is stored as `[Audio]: "..."` because that is what the model must read; history hands the
 words back as `transcript` and the duration back on the attachment, so the reopened thread shows
-the same player and the same sentence under it instead of printing the marker as body text.
+the same player and the same sentence under it instead of printing the marker as body text. The
+model's transcription note goes the same way: stripped, never shown.
 
 Audio is listed in that block, but with only its path and duration. Its words are already in the
 text above, so mime, size and file name are three facts the model will not use and pays for on

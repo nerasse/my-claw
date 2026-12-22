@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { REASONING_INLINE_LIMIT, RUN_FOLD_MIN_ITEMS, displayOf, lastRunOf, mediaRefsOf, pageOf, pageBefore, runFold, runFoldPlan, windowNeedsFiles, withSpawnCards, type DisplayResolvers } from "../../../src/channels/my-claw-app/display.ts";
+import { TRANSCRIPT_NOTE } from "../../../src/agent/preprocess.ts";
 import { spawnView } from "../../../src/sessions/spawn-state.ts";
 import type { Entry, Provisioned } from "../../../src/sessions/log.ts";
 import type { SessionFile } from "../../../src/channels/my-claw-app/files.ts";
@@ -344,6 +345,13 @@ describe("displayOf: user turns read back the storage form", () => {
     const drawn = show(entries);
     if (drawn[0]!.role !== "user") throw new Error("expected a user entry");
     expect(drawn[0]!.text).toContain("[Transcription failed");
+  });
+
+  test("the note the model reads under a transcript stays out of the bubble", () => {
+    const entries = chain([user(`regarde ca\n\n[Audio]: "rappelle-moi demain"\n\n${TRANSCRIPT_NOTE}`)]);
+    const drawn = show(entries);
+    if (drawn[0]!.role !== "user") throw new Error("expected a user entry");
+    expect(drawn[0]!.text).toBe("regarde ca");
   });
 
   test("an image turn loses the [Attachments] block of server paths", () => {

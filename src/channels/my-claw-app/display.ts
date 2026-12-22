@@ -14,7 +14,7 @@
 
 import { basename } from "node:path";
 import { extractMediaRefs, stripMediaRefs } from "../../utils/media.ts";
-import { splitAttachmentBlock, stripLocationBlock, type AttachmentBlockEntry } from "../../agent/preprocess.ts";
+import { splitAttachmentBlock, stripLocationBlock, TRANSCRIPT_NOTE, type AttachmentBlockEntry } from "../../agent/preprocess.ts";
 import { toolDisplayName } from "../../agent/tools/display.ts";
 import { toolCardId } from "./types.ts";
 import { parseStoredName, type SessionFile } from "./files.ts";
@@ -607,9 +607,12 @@ function splitTranscript(text: string): string {
   const paragraphs = text.split("\n\n");
   const rest: string[] = [];
   for (const paragraph of paragraphs) {
+    const trimmed = paragraph.trim();
     // Only the quoted form: a failed take reads `[Audio]: [Transcription failed: ...]`, and that
     // is a fact about the turn the owner needs to keep seeing.
-    if (/^\[Audio(?: \d+)?\]: "[\s\S]*"$/.exec(paragraph.trim())) continue;
+    if (/^\[Audio(?: \d+)?\]: "[\s\S]*"$/.exec(trimmed)) continue;
+    // The note is addressed to the model (what the words are worth), not something the owner said.
+    if (trimmed === TRANSCRIPT_NOTE) continue;
     rest.push(paragraph);
   }
   return rest.join("\n\n").trim();

@@ -1,5 +1,8 @@
 import { describe, test, expect } from "bun:test";
-import { MessagePreprocessor, stripLocationBlock } from "../../src/agent/preprocess.ts";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MessagePreprocessor, stripLocationBlock, TRANSCRIPT_NOTE } from "../../src/agent/preprocess.ts";
 import type { UnifiedMessage, Attachment } from "../../src/channels/types.ts";
 
 function createMessage(overrides?: Partial<UnifiedMessage>): UnifiedMessage {
@@ -313,6 +316,47 @@ describe("MessagePreprocessor", () => {
       msg.text = "modified externally";
       await pp.preprocessMessage(msg);
       expect(msg.text).toBe("modified externally");
+    });
+
+    test("a transcribed voice note tells the model its words are an automatic transcription", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "pp-note-"));
+      const path = join(dir, "clip.ogg");
+      await writeFile(path, Buffer.from([0x4f, 0x67, 0x67, 0x53]));
+      const voiceManager = { getEchoConfig: () => ({ enabled: false }) } as never;
+      const sttPipeline = {
+        voiceNoteLanguage: () => "fr",
+        transcribe: async () => ({ text: "rappelle-moi demain" }),
+      } as never;
+      const pp = new MessagePreprocessor(voiceManager, sttPipeline);
+      const msg = createMessage({
+        attachments: [{ type: "audio", path, mimeType: "audio/ogg", audioAsVoice: true }],
+      });
+
+      await pp.preprocessMessage(msg);
+
+      expect(msg.text).toBe(`[Audio]: "rappelle-moi demain"\n\n${TRANSCRIPT_NOTE}`);
+    });
+
+    test("a failed or unconfigured transcription carries no note about automatic words", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "pp-note-fail-"));
+      const path = join(dir, "clip.ogg");
+      await writeFile(path, Buffer.from([0x4f, 0x67, 0x67, 0x53]));
+      const voiceManager = { getEchoConfig: () => ({ enabled: false }) } as never;
+      const sttPipeline = {
+        voiceNoteLanguage: () => "fr",
+        transcribe: async () => {
+          throw new Error("stt down");
+        },
+      } as never;
+      const pp = new MessagePreprocessor(voiceManager, sttPipeline);
+      const msg = createMessage({
+        attachments: [{ type: "audio", path, mimeType: "audio/ogg", audioAsVoice: true }],
+      });
+
+      await pp.preprocessMessage(msg);
+
+      expect(msg.text).toContain("[Audio]: [Transcription failed: Error: stt down]");
+      expect(msg.text).not.toContain(TRANSCRIPT_NOTE);
     });
   });
 });

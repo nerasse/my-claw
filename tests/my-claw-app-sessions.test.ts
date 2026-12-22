@@ -14,6 +14,7 @@ import { DraftStore } from "../src/channels/my-claw-app/drafts.ts";
 import { FolderStore } from "../src/channels/my-claw-app/folders.ts";
 import { join } from "node:path";
 import { saveSessionWithLog, setupSessionLog, type SessionLogSetup, writeLegacySessionFile } from "./helpers/session-log.ts";
+import { TRANSCRIPT_NOTE } from "../src/agent/preprocess.ts";
 import type { FailureEntry, CommandEntry, ToolEntry } from "../src/sessions/log.ts";
 import { resetSessionLogResolver } from "../src/sessions/log-access.ts";
 import { listingFactsOf, metaOf, readMeta, writeMeta } from "../src/sessions/meta.ts";
@@ -939,6 +940,19 @@ describe("MyClawAppSessionStoreImpl.history", () => {
     assert.equal(turn.attachments?.length, 1);
     assert.equal(turn.attachments![0]!.type, "audio");
     assert.equal(turn.attachments![0]!.id, saved.id);
+  });
+
+  test("a conversation opened by a voice note takes its title from the words, not the transcript envelope", async () => {
+    logSetup = await saveSessionWithLog(sessionId, session(sessionId, []));
+    logSetup.log.append({
+      type: "user",
+      prompt: true,
+      text: `[Audio]: "rappelle-moi demain"\n\n${TRANSCRIPT_NOTE}`,
+    });
+    await logSetup.log.flush();
+
+    const listed = await store.list(DEVICE);
+    assert.equal(listed[0]!.title, "rappelle-moi demain");
   });
 
   test("a replayed location keeps structured data and hides the model-only block", async () => {

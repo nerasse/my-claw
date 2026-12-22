@@ -80,6 +80,10 @@ const ECHOES: ReadonlyArray<{ what: string; pattern: RegExp }> = [
   // bracket notices (no STT configured, an unavailable file, a failed transcription, a failed
   // frame extraction). A label followed by anything else is prose.
   { what: "the transcript line of a turn", pattern: /(?:^|\n)[ \t]*\[(?:Audio(?: \d+)?|Video)\]:[ \t]*(?:["«]|\[(?:voice\/STT|unavailable|Transcription|Frame extraction))/i },
+  // The line preprocess.ts appends under a transcript: a note to the model about the words,
+  // never something a person wrote. Line-anchored on its fixed opening, so prose about voice
+  // notes stays an answer.
+  { what: "the transcription note of a turn", pattern: /(?:^|\n)[ \t]*\[Voice note transcribed automatically[:;][^\]\n]{0,200}\]/i },
   // The same line as the app writes it down: `audio: "the words heard"`, with no brackets, on the
   // clipboard and on a message recalled into the field. It became a turn of its own once (2026-11-21,
   // 4d5775e7 seq 55377), so a reply can hand it back the same way a `[Audio]:` line comes back. Only

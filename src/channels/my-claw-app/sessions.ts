@@ -14,7 +14,7 @@ import { displayOf, lastRunOf, mediaRefsOf, MAX_CURSOR_SCAN, pageBeforeRecords, 
 import { spawnStates, type SpawnCardState, type SpawnView } from "../../sessions/spawn-state.ts";
 import type { SessionSubAgentState } from "../../sessions/store.ts";
 import { DANGLING_PARENT, NO_PARENT, type LogRecord } from "../../sessions/log-index.ts";
-import { splitAttachmentBlock, stripLocationBlock } from "../../agent/preprocess.ts";
+import { splitAttachmentBlock, stripLocationBlock, stripTranscriptEnvelope } from "../../agent/preprocess.ts";
 import { toolDisplayName } from "../../agent/tools/display.ts";
 import { extractMediaRefs, stripMediaRefs, mediaTypeForPath, refBasename, refsWithoutCopy, trimRefPath } from "../../utils/media.ts";
 import { DraftStore, type DraftWrite } from "./drafts.ts";
@@ -586,8 +586,9 @@ export class MyClawAppSessionStoreImpl implements MyClawAppSessionStore {
       if (!session) continue;
       const counts = await this.listingCounts(sessionId);
       const raw = counts.firstUserText;
-      // Without the block, a "here, look" + photo would be titled by a server path.
-      const firstText = raw ? stripLocationBlock(splitAttachmentBlock(raw).text) : "";
+      // Without the block, a "here, look" + photo would be titled by a server path. The transcript
+      // envelope is the model's: the title takes the words, never `[Audio]:` nor its note.
+      const firstText = raw ? stripTranscriptEnvelope(stripLocationBlock(splitAttachmentBlock(raw).text)) : "";
       const derived = firstText.trim().replace(/\s+/g, " ").slice(0, MAX_TITLE_LENGTH);
       // Read off the text rather than carried as a third field: the block is in the message the
       // owner sent, which is exactly what makes it strippable above.
