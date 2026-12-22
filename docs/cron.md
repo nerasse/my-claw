@@ -161,7 +161,10 @@ delivery. Two different questions, so two different switches:
 
 Absent means notify, so an existing job keeps the behaviour it had. Failures honour it too: a
 silent job that fails stays silent, which is the whole point for a job that runs every ten minutes.
-Editable from the app (Jobs editor, Notify/Silent) and carried by the `jobs.save` frame.
+Editable from the app (Jobs editor, Notify/Silent) and carried by the `jobs.save` frame. The `cron`
+tool takes `silent` on create and update, and a job **created by the agent is silent unless it says
+`silent: false`**: the owner wants the pushes of his own conversation, not one per scheduled run
+(owner, 2026-12-22). `cron list` prints `notify: silent` or `notify: on`.
 
 ### Jobs run side by side, never twice at once
 

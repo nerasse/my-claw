@@ -157,7 +157,7 @@ export function createCronTool(scheduler: CronScheduler, context: CronToolContex
 
   return {
     name: "cron",
-    description: "Manage scheduled tasks. Actions: create, list, update, pause, resume, remove, trigger. A scheduled task runs automatically at the specified interval and its output is delivered to a chat. 'list' shows each job's settings, its last run (status, duration, model, cost) and its next one, plus the models, workspaces, skills, MCP servers and tools a job can use. create and update answer with the job's final settings.",
+    description: "Manage scheduled tasks. Actions: create, list, update, pause, resume, remove, trigger. A scheduled task runs automatically at the specified interval and its output is delivered to a chat. A job created here is silent by default (silent: false asks for push notifications); 'list' shows each job's settings, its last run (status, duration, model, cost) and its next one, plus the models, workspaces, skills, MCP servers and tools a job can use. create and update answer with the job's final settings.",
     parameters: {
       type: "object",
       properties: {
@@ -180,6 +180,7 @@ export function createCronTool(scheduler: CronScheduler, context: CronToolContex
         subagents: { type: "boolean", description: "Sub-agents (create/update): the job may spawn and steer them (spawn, send, agents). Granted unless set to false; a job that cannot see the agents it started leaves orphans. 'list' reports it" },
         browser: { type: "boolean", description: "Browser (create/update): the job may open pages through delegate_browser_task, one task at a time on the shared browser. Granted unless set to false. 'list' reports it" },
         conversations: { type: "boolean", description: "Conversation archive (create/update): the job may use conversation_search to check what was already said or sent in other conversations (duplicate checks, follow-ups). Off unless set to true" },
+        silent: { type: "boolean", description: "Notifications (create/update): a job created here is silent unless this is false -- its runs deliver their output but send no push notification. On update: true silences it, false notifies again, absent leaves it alone. 'list' reports it as notify: silent|on" },
         follow_up: { type: "boolean", description: "Follow-up (create/update): the report becomes the delivery conversation's next turn, so that conversation's agent acts on it (a job that delivers 'local' has none). Off unless set to true" },
         follow_up_prompt: { type: "string", description: "Follow-up (create/update): what that agent is told to do with the report; '' clears it back to the default" },
         reason: { type: "string", description: "Pause reason (pause)" },
@@ -215,6 +216,9 @@ export function createCronTool(scheduler: CronScheduler, context: CronToolContex
             const timeoutMs = durationArg(args, "timeout");
             const alertAfterMs = durationArg(args, "alert");
             const conversations = boolOpt(args, "conversations");
+            // Jobs the agent creates are silent unless it asks otherwise: the owner wants the
+            // pushes of his own conversation, not one per scheduled run (owner, 2026-12-22).
+            const silent = boolOpt(args, "silent") ?? true;
 
             const job = createJob({
               name: strOpt(args, "name"),
@@ -229,6 +233,7 @@ export function createCronTool(scheduler: CronScheduler, context: CronToolContex
               tools: parseScopeInput(strOpt(args, "tools")).scope,
               subagents: boolOpt(args, "subagents"),
               browser: boolOpt(args, "browser"),
+              silent,
               followUp: boolOpt(args, "follow_up"),
               followUpPrompt: strOpt(args, "follow_up_prompt"),
               ...(timeoutMs ? { timeoutMs } : {}),
@@ -294,6 +299,7 @@ export function createCronTool(scheduler: CronScheduler, context: CronToolContex
             const subagents = boolOpt(args, "subagents");
             const browser = boolOpt(args, "browser");
             const conversations = boolOpt(args, "conversations");
+            const silent = boolOpt(args, "silent");
             const followUp = boolOpt(args, "follow_up");
             const followUpPrompt = typeof args["follow_up_prompt"] === "string" ? args["follow_up_prompt"] : undefined;
             const timeoutMs = durationArg(args, "timeout");
@@ -337,6 +343,7 @@ export function createCronTool(scheduler: CronScheduler, context: CronToolContex
                 ...(tools.present && tools.scope !== undefined ? { tools: tools.scope } : {}),
                 ...(subagents === undefined ? {} : { subagents }),
                 ...(browser === undefined ? {} : { browser }),
+                ...(silent === undefined ? {} : { silent }),
                 ...(followUp === undefined ? {} : { followUp }),
                 ...(followUpPrompt === undefined ? {} : { followUpPrompt }),
                 ...(timeoutMs === undefined ? {} : { timeoutMs }),

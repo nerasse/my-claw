@@ -136,3 +136,29 @@ test("a job created without the switches carries neither flag, and reads as gran
   const listed = await tool.execute({ action: "list" });
   assert.match(listed.output, /sub-agents: on \| browser: on/);
 });
+
+test("a job created by the agent is silent by default, and silent: false asks for notifications", async () => {
+  const tool = createCronTool(fakeScheduler, context());
+  const quiet = await tool.execute({ action: "create", name: "Quiet", prompt: "check", schedule: "every 1h", deliver: "local" });
+  assert.equal(quiet.success, true);
+  assert.match(quiet.output, /notify: silent/);
+  await tool.execute({ action: "create", name: "Loud", prompt: "check", schedule: "every 1h", deliver: "local", silent: false });
+  const jobs = await loadJobs();
+  assert.equal(jobs.find((j) => j.name === "Quiet")!.silent, true);
+  assert.equal(jobs.find((j) => j.name === "Loud")!.silent, undefined);
+});
+
+test("update sets, clears and leaves silent alone, and list reports it", async () => {
+  const tool = createCronTool(fakeScheduler, context());
+  await tool.execute({ action: "create", name: "Quiet", prompt: "check", schedule: "every 1h", deliver: "local" });
+  const id = (await loadJobs())[0]!.id;
+  const loud = await tool.execute({ action: "update", job_id: id, silent: false });
+  assert.match(loud.output, /notify: on/);
+  assert.equal((await loadJobs())[0]!.silent, undefined);
+  const quiet = await tool.execute({ action: "update", job_id: id, silent: true });
+  assert.match(quiet.output, /notify: silent/);
+  assert.equal((await loadJobs())[0]!.silent, true);
+  const renamed = await tool.execute({ action: "update", job_id: id, name: "Quiet 2" });
+  assert.match(renamed.output, /notify: silent/);
+  assert.equal((await loadJobs())[0]!.silent, true);
+});
