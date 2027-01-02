@@ -19,8 +19,13 @@ PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 APP_DIR="/opt/my-claw"
 
 TARGET_USER=""
+GUIDED_SOURCE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --guided-source)
+      GUIDED_SOURCE=1
+      shift
+      ;;
     --user)
       shift
       TARGET_USER="${1:-}"
@@ -28,7 +33,7 @@ while [ $# -gt 0 ]; do
       ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: sudo ./install.sh [--user <username>]"
+      echo "Usage: sudo ./install.sh [--user <username>] [--guided-source]"
       exit 1
       ;;
   esac
@@ -91,9 +96,23 @@ EDGE_TTS_VERSION="7.2.8"
 # belongs to the service user: /usr/bin/chromium must not point at a file the agent can rewrite.
 CFT_DIR="/opt/my-claw-chromium"
 
+if [ "$GUIDED_SOURCE" = 1 ]; then
+  # Only load the helper from a verified release inside the receiver's private tree.
+  command -v apt-get >/dev/null 2>&1 || exit 33
+  [[ ${MYCLAW_GUIDED_APT:-} =~ ^/opt/myclaw-native/build-[0-9a-f]{64}/native/apt\.sh$ &&
+     $(readlink -f -- "$MYCLAW_GUIDED_APT") == "$MYCLAW_GUIDED_APT" &&
+     $(stat -c '%u:%a' /opt/myclaw-native) == 0:700 &&
+     $(stat -c '%u:%a' "${MYCLAW_GUIDED_APT%/native/apt.sh}") == 0:700 &&
+     $(stat -c '%u:%a' "${MYCLAW_GUIDED_APT%/apt.sh}") =~ ^0:7[05][05]$ &&
+     -f "$MYCLAW_GUIDED_APT" && $(stat -c '%u:%a' "$MYCLAW_GUIDED_APT") =~ ^0:[67][045][045]$ ]] || exit 33
+  # shellcheck disable=SC1090
+  source "$MYCLAW_GUIDED_APT"
+fi
+
 if command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
+  # The guided bootstrap just refreshed the package lists.
+  if [ "$GUIDED_SOURCE" = 0 ]; then apt-get update -qq; fi
   # novnc: the pages under /usr/share/novnc the noVNC unit serves. xdotool: unsticks a native dialog
   # on the browser's display. python3-venv: edge-tts and, when asked for, the local engines.
   APT_PACKAGES="jq curl ca-certificates unzip xz-utils procps ffmpeg xvfb x11vnc novnc websockify xdotool dbus-user-session python3 python3-venv fonts-liberation fonts-noto-color-emoji"
@@ -103,8 +122,13 @@ if command -v apt-get >/dev/null 2>&1; then
   if [[ "$chromium_policy" == *"Candidate: "[0-9]* ]]; then
     APT_PACKAGES="${APT_PACKAGES} chromium"
   fi
-  # shellcheck disable=SC2086
-  apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+  if [ "$GUIDED_SOURCE" = 1 ]; then
+    # shellcheck disable=SC2086
+    guided_apt_install $APT_PACKAGES
+  else
+    # shellcheck disable=SC2086
+    apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+  fi
 elif command -v pacman >/dev/null 2>&1; then
   pacman -S --needed --noconfirm jq curl unzip xz ffmpeg chromium xorg-server-xvfb x11vnc novnc python-websockify xdotool python
 elif command -v dnf >/dev/null 2>&1; then
@@ -132,22 +156,12 @@ if [ -z "$NODE_BIN" ] || ! node_ok "$NODE_BIN"; then
   NODE_BIN="/usr/local/bin/node"
 fi
 
-# Chromium: the package where there is one; otherwise Chrome for Testing, at the revision the
-# sidecar's playwright-core was built against, with the libraries it needs.
-if ! command -v chromium >/dev/null 2>&1; then
-  echo "No Chromium package here: installing Chrome for Testing in ${CFT_DIR}..."
-  PLAYWRIGHT_BROWSERS_PATH="$CFT_DIR" "$NODE_BIN" "${PROJECT_DIR}/node_modules/playwright-core/cli.js" install --with-deps chromium
-  chrome="$(ls -1d "${CFT_DIR}"/chromium-[0-9]*/chrome-linux*/chrome 2>/dev/null | sort -V | tail -1)"
-  [ -n "$chrome" ] || { echo "Error: Chrome for Testing did not install"; exit 1; }
-  ln -sfn "$chrome" /usr/bin/chromium
-fi
-
 as_user() {
   runuser -u "$TARGET_USER" -- env "HOME=${TARGET_HOME}" "$@"
 }
 
 # Bun, the server's runtime, in the service user's home (where update.sh looks for it).
-if ! command -v bun >/dev/null 2>&1 && [ ! -x "${TARGET_HOME}/.bun/bin/bun" ]; then
+if [ "$GUIDED_SOURCE" = 1 ] || { ! command -v bun >/dev/null 2>&1 && [ ! -x "${TARGET_HOME}/.bun/bin/bun" ]; }; then
   echo "Installing Bun ${BUN_VERSION} for ${TARGET_USER}..."
   # The release zip, checksum verified, rather than a piped install script.
   bun_build="bun-linux-x64"
@@ -160,9 +174,34 @@ if ! command -v bun >/dev/null 2>&1 && [ ! -x "${TARGET_HOME}/.bun/bin/bun" ]; t
   curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${bun_build}.zip" -o "${bun_tmp}/bun.zip"
   echo "${bun_sha}  ${bun_tmp}/bun.zip" | sha256sum -c --quiet
   unzip -q "${bun_tmp}/bun.zip" -d "$bun_tmp"
+  if [ "$GUIDED_SOURCE" = 1 ]; then
+    # The signed phone payload omits node_modules. Only use the verified Bun
+    # binary and our reviewed patcher in the private, root-owned release tree.
+    (
+      cd "$PROJECT_DIR"
+      BUN_INSTALL_CACHE_DIR="$bun_tmp/cache" "${bun_tmp}/${bun_build}/bun" install --frozen-lockfile --production --ignore-scripts
+      "$NODE_BIN" scripts/apply-dependency-patches.cjs
+    )
+  fi
   install -d -o "$TARGET_USER" -g "$TARGET_USER" "${TARGET_HOME}/.bun" "${TARGET_HOME}/.bun/bin"
   install -m 755 -o "$TARGET_USER" -g "$TARGET_USER" "${bun_tmp}/${bun_build}/bun" "${TARGET_HOME}/.bun/bin/bun"
   rm -rf "$bun_tmp"
+fi
+
+# Chromium: the package where there is one; otherwise Chrome for Testing, at the revision the
+# sidecar's playwright-core was built against, with the libraries it needs.
+if ! command -v chromium >/dev/null 2>&1; then
+  echo "No Chromium package here: installing Chrome for Testing in ${CFT_DIR}..."
+  playwright="${PROJECT_DIR}/node_modules/playwright-core/cli.js"
+  deps=(--with-deps)
+  if [ "$GUIDED_SOURCE" = 1 ]; then
+    guided_chromium_deps "$NODE_BIN" "$playwright"
+    deps=()
+  fi
+  PLAYWRIGHT_BROWSERS_PATH="$CFT_DIR" "$NODE_BIN" "$playwright" install "${deps[@]}" chromium
+  chrome="$(ls -1d "${CFT_DIR}"/chromium-[0-9]*/chrome-linux*/chrome 2>/dev/null | sort -V | tail -1)"
+  [ -n "$chrome" ] || { echo "Error: Chrome for Testing did not install"; exit 1; }
+  ln -sfn "$chrome" /usr/bin/chromium
 fi
 
 # ---------------------------------------------------------------------------
@@ -176,27 +215,50 @@ chown -R "${TARGET_USER}:${TARGET_USER}" /var/log/my-claw
 # Config and secrets live in the user's home, where the server reads them. 600: the config
 # carries provider keys and every paired device's token, on a machine that runs an agent with
 # a shell.
-if [ ! -f "${TARGET_HOME}/.my-claw/config.json" ]; then
-  cp "${PROJECT_DIR}/etc/config.json" "${TARGET_HOME}/.my-claw/config.json"
-  echo "Installed config template to ${TARGET_HOME}/.my-claw/config.json"
+if [ "$GUIDED_SOURCE" = 1 ]; then
+  # Read the private templates as root, but publish as the service user. An
+  # interrupted write never leaves a truncated file that the next run will keep.
+  seed_guided_file() {
+    as_user bash -euc '
+      umask 077
+      dest="$HOME/.my-claw/$1"
+      [[ ! -L "$dest" ]] || exit 44
+      if [[ -f "$dest" ]]; then exit 0; fi
+      tmp=$(mktemp "$dest.new-XXXXXXXX")
+      trap "rm -f -- \"\$tmp\"" EXIT
+      cat >"$tmp"
+      if [[ "$1" == .env ]]; then
+        printf "\nMY_CLAW_RELEASE_URL=%s\n" "$2" >>"$tmp"
+      fi
+      mv -nT "$tmp" "$dest"
+      [[ ! -e "$tmp" ]] || exit 44
+    ' seed "$1" "$MY_CLAW_RELEASE_URL" <"$PROJECT_DIR/etc/$2"
+  }
+  seed_guided_file config.json config.json
+  seed_guided_file .env .env.example
+else
+  if [ ! -f "${TARGET_HOME}/.my-claw/config.json" ]; then
+    cp "${PROJECT_DIR}/etc/config.json" "${TARGET_HOME}/.my-claw/config.json"
+    echo "Installed config template to ${TARGET_HOME}/.my-claw/config.json"
+  fi
+  if [ ! -f "${TARGET_HOME}/.my-claw/.env" ]; then
+    cp "${PROJECT_DIR}/etc/.env.example" "${TARGET_HOME}/.my-claw/.env"
+    echo "Installed env template to ${TARGET_HOME}/.my-claw/.env"
+  fi
+  # The release source install-remote.sh came from: written once, so updates use it from then on.
+  # docs/release-source.md
+  if [ -n "${MY_CLAW_RELEASE_URL:-}" ]; then
+    for name in MY_CLAW_RELEASE_URL MY_CLAW_RELEASE_KEY; do
+      sed -i "/^${name}=/d" "${TARGET_HOME}/.my-claw/.env"
+      if [ -n "${!name:-}" ]; then
+        printf '%s=%s\n' "$name" "${!name}" >> "${TARGET_HOME}/.my-claw/.env"
+      fi
+    done
+    echo "Release source: ${MY_CLAW_RELEASE_URL}"
+  fi
+  chmod 600 "${TARGET_HOME}/.my-claw/config.json" "${TARGET_HOME}/.my-claw/.env"
+  chown "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.my-claw/config.json" "${TARGET_HOME}/.my-claw/.env"
 fi
-if [ ! -f "${TARGET_HOME}/.my-claw/.env" ]; then
-  cp "${PROJECT_DIR}/etc/.env.example" "${TARGET_HOME}/.my-claw/.env"
-  echo "Installed env template to ${TARGET_HOME}/.my-claw/.env"
-fi
-# The release source install-remote.sh came from: written once, so updates use it from then on.
-# docs/release-source.md
-if [ -n "${MY_CLAW_RELEASE_URL:-}" ]; then
-  for name in MY_CLAW_RELEASE_URL MY_CLAW_RELEASE_KEY; do
-    sed -i "/^${name}=/d" "${TARGET_HOME}/.my-claw/.env"
-    if [ -n "${!name:-}" ]; then
-      printf '%s=%s\n' "$name" "${!name}" >> "${TARGET_HOME}/.my-claw/.env"
-    fi
-  done
-  echo "Release source: ${MY_CLAW_RELEASE_URL}"
-fi
-chmod 600 "${TARGET_HOME}/.my-claw/config.json" "${TARGET_HOME}/.my-claw/.env"
-chown "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.my-claw/config.json" "${TARGET_HOME}/.my-claw/.env"
 
 # edge-tts, the default (cloud) text-to-speech, in a venv the server's unit puts on its PATH.
 if [ ! -x "${TARGET_HOME}/.my-claw/runtime/venv/bin/edge-tts" ]; then
@@ -205,6 +267,14 @@ if [ ! -x "${TARGET_HOME}/.my-claw/runtime/venv/bin/edge-tts" ]; then
   as_user "${TARGET_HOME}/.my-claw/runtime/venv/bin/pip" install -q "edge-tts==${EDGE_TTS_VERSION}"
 fi
 
+# The guided receiver publishes this tree only after all root work succeeds.
+# Its service user cannot reach the staging parent or change the files mid-install.
+FINAL_APP_DIR=$APP_DIR
+if [ "$GUIDED_SOURCE" = 1 ]; then
+  [[ $PROJECT_DIR =~ ^/opt/myclaw-native/\.stage-[a-zA-Z0-9]{8}/source$ ]] || exit 44
+  APP_DIR="${PROJECT_DIR%/source}/app"
+  [[ ! -e "$APP_DIR" && ! -L "$APP_DIR" ]] || exit 44
+fi
 # The tree: one release directory, `current` pointing at it. A reinstall of the same version
 # replaces the directory; another version becomes current and the old one the rollback.
 mkdir -p "${APP_DIR}/releases"
@@ -224,13 +294,13 @@ fi
 cat > "${APP_DIR}/.install-meta" <<EOF
 USER=${TARGET_USER}
 HOME=${TARGET_HOME}
-APP_DIR=${APP_DIR}
+APP_DIR=${FINAL_APP_DIR}
 EOF
 chown -R "${TARGET_USER}:${TARGET_USER}" "$APP_DIR"
 
 # The one file outside the user's ownership: a stub that forwards to the tree, dropping root
 # to the service user first.
-install -m 755 -o root -g root "${APP_DIR}/current/packaging/myclaw-stub.sh" /usr/local/bin/myclaw
+install -m 755 -o root -g root "${SCRIPT_DIR}/myclaw-stub.sh" /usr/local/bin/myclaw
 
 # A hand-rolled login-session browser stack (~/.config/systemd/user/{xvfb,x11vnc,novnc,
 # chromium-cdp}.service) squats :99, :5900 and :6080 and starves the units.
@@ -255,6 +325,10 @@ if [ ! -S "/run/user/${TARGET_UID}/bus" ]; then
   echo "Error: no session bus at /run/user/${TARGET_UID}/bus. Is dbus-user-session installed and systemd-logind running?"
   exit 1
 fi
+
+# The phone records a recovery checkpoint before activation and requests
+# its first ticket only after the reverse proxy has passed its health check.
+if [ "$GUIDED_SOURCE" = 1 ]; then exit 0; fi
 
 echo ""
 echo "Activating as ${TARGET_USER}..."

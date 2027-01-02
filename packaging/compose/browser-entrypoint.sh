@@ -18,7 +18,7 @@ sh /app/packaging/chromium-prestart.sh "$profile"
 # The flags of my-claw-chromium.service. --no-sandbox: Docker's default seccomp profile refuses the
 # namespaces Chromium's own sandbox needs; the container is the boundary here.
 chromium --user-data-dir="$profile" --restore-last-session --no-sandbox \
-  --use-gl=angle --use-angle=swiftshader --disable-dev-shm-usage \
+  --use-gl=angle --use-angle=swiftshader --disable-gpu-compositing --disable-dev-shm-usage \
   --lang="${BROWSER_LANG:-fr-FR}" --accept-lang="${BROWSER_ACCEPT_LANG:-fr-FR,fr}" \
   --remote-debugging-port=9222 --window-size=1920,1080 &
 

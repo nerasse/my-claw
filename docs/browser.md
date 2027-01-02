@@ -151,6 +151,13 @@ assumed:
   `webgl2` and `experimental-webgl` all returned `null`. No consumer browser has no WebGL at all.
   Replaced by `--use-gl=angle --use-angle=swiftshader`: WebGL comes back (renderer
   `ANGLE (... SwiftShader driver)`), verified on a witness Chromium first and then on the live one.
+- **Compositing on Xvfb.** The user unit and Compose use `--disable-gpu-compositing`. SwiftShader
+  still draws WebGL content. Chromium's software compositor combines the layers, so a small
+  repeating animation needn't go through an emulated GPU on every frame. This keeps the browser
+  available for the next job, a pending form or a VNC takeover. It doesn't suspend tabs, limit
+  JavaScript or guarantee low CPU on a busy page. A running browser picks up the flag the next
+  time it starts. Finish any in-progress forms before deliberately restarting it.
+  The browser E2E suite checks both WebGL versions in a screenshot (`tests-e2e/browser/basic.test.ts`).
 - **The locale contradicted the timezone.** `navigator.languages` was `en-US,en` while the clock
   read `Europe/Paris`. `--lang=fr-FR --accept-lang=fr-FR,fr` makes the two agree.
 - **The driver leaked.** Brotector's `runtime.enabled` test watches `Error.prototype.name` getters:

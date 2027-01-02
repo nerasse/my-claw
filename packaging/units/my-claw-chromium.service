@@ -18,7 +18,9 @@ ExecStartPre=-/bin/sh {{APP_DIR}}/packaging/chromium-prestart.sh {{HOME}}/.confi
 # (docs/browser.md); when Chromium itself goes down, --restore-last-session reopens the windows and
 # tabs it had, where it used to start on a single blank page. No start URL: one would open beside
 # the restored tabs.
-ExecStart=/usr/bin/chromium --user-data-dir={{HOME}}/.config/chromium --restore-last-session --use-gl=angle --use-angle=swiftshader --disable-dev-shm-usage --lang=fr-FR --accept-lang=fr-FR,fr --remote-debugging-port=9222 --window-size=1920,1080
+# On Xvfb, compositing through SwiftShader can burn whole cores on small repaints.
+# Keep ANGLE for WebGL and let Chromium composite the desktop in software (docs/browser.md).
+ExecStart=/usr/bin/chromium --user-data-dir={{HOME}}/.config/chromium --restore-last-session --use-gl=angle --use-angle=swiftshader --disable-gpu-compositing --disable-dev-shm-usage --lang=fr-FR --accept-lang=fr-FR,fr --remote-debugging-port=9222 --window-size=1920,1080
 Restart=always
 RestartSec=5
 
