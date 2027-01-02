@@ -83,6 +83,31 @@ test('port check handles IPv4-only kernels and checks both tables when available
   assert.throws(check, error => error.status === 1);
 });
 
+test('only protection of a previously installed host can proceed without Buildx', () => {
+  const check = read('check.sh');
+  const probe = check.slice(check.indexOf('if command -v docker'), check.indexOf("printf 'EASY1 OK"));
+  const mock = `
+    mode=$1
+    deny() { exit 1; }
+    age() { :; }; curl() { :; }; ss() { :; }; pgrep() { :; }
+    docker() {
+      case "$1" in
+        context) echo unix:///var/run/docker.sock ;;
+        compose) return 0 ;;
+        buildx) return 1 ;;
+        ps) echo "$CONTAINER" ;;
+        *) return 1 ;;
+      esac
+    }
+    CONTAINER=$3
+  `;
+  const run = (...args) => exec(bash, ['--noprofile', '--norc', '-c', mock + probe, 'check', ...args]);
+  run('resume', 'protection', 'myclaw-easy-my-claw');
+  for (const args of [['resume'], ['resume', 'applying'], ['fresh', 'protection'], ['resume', 'protection', 'unrelated']]) {
+    assert.throws(() => run(...args), error => error.status === 1);
+  }
+});
+
 test('rejects invalid addresses and missing consent before any remote work', () => {
   for (const args of [['apply', 'some.example'], ['apply', 'bad;name', '--yes'], ['apply', '-n', '--yes'],
     ['pair', 'https://invalid']]) {

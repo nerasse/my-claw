@@ -2,6 +2,11 @@
 
 ## `~/.my-claw/config.json`
 
+Set `channels["my-claw-app"].loopbackOnly` to `true` when a local HTTPS reverse
+proxy is the only public entry point. Restart the server to bind the channel to
+`127.0.0.1`. Omitting the option preserves the default listener. The setting
+applies to the app channel only. Configure browser services separately.
+
 Single JSON file. jq-compatible. Loaded at boot, then **hot-reloaded** on change for safe sections
 (LLM, agents, allowlists, channel behavioral fields, browser, web search, injection, workspaces).
 Connection, crypto, memory, voice, cron and the default workspace path still require a restart. See

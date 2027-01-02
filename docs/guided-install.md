@@ -77,13 +77,46 @@ bash install.sh uninstall --yes
 
 This leaves images, data, certificates, tools, system packages and state for recovery. Never run a global Docker cleanup to remove a single installation.
 
-## Optional protection on a newly paired Android phone
+## Protect a dedicated VPS from Android
+
+The guided Android build recommends protection during setup. Pairing alone leaves the
+existing SSH policy unchanged. A working chat and a valid HTTPS certificate do not
+confirm that the firewall, SSH restrictions or scheduled backups are active.
+
+- **New installation or interrupted setup.** Choose **Install and protect** or
+  **Resume and protect**. The phone keeps its verified administrator connection
+  briefly through pairing. To defer, choose **Protect later** and confirm the warning.
+- **Already paired.** Open **Settings → My VPS** on the connected Android profile.
+  Verify the server address and compare its SSH fingerprint with the one in your
+  provider's console before entering the current SSH password. Use root or a user
+  with passwordless sudo. This path requires a working Guided installation with
+  the host management tools. It reuses the installed tools, volumes and pairing.
+  It does not reapply the installer, request a new invitation or replace an
+  existing enrollment. Leave a key-only server on its existing policy.
+
+The phone runs the bundled `check.sh HOST protection` probe for this second path.
+Only a resumed installation may skip the Buildx check. Compose, the local Docker
+endpoint and the container inventory are still checked. The phone separately
+requires a ready manifest and recognized management files. Older installers can
+require an accessible pairing page for their health check. Do not reopen pairing
+or disable a firewall to get past a failed check.
 
 The recovery check uses a local text console with a login session registered by systemd-logind.
 Use the provider's virtual screen or serial console. A web terminal that connects through SSH
-cannot confirm independent recovery. If your provider offers only SSH, leave protection off.
+cannot confirm independent recovery. If your provider offers only SSH, defer protection
+and secure the host separately. Check the provider firewall independently.
 
-Only select this on an empty dedicated VPS with an independent, working provider console. The phone retains its first SSH connection briefly through pairing. It creates a new key and tests a **separate** login as `myclaw-admin`. The app shows a one-time console password and age backup identity. Save both outside the phone. Sign in as `myclaw-admin` through the console, run `sudo /usr/local/sbin/myclaw-guided` and wait for recovery verification before confirming. The password grants administrator access at the console. Keep both secrets out of the assistant.
+1. Keep the provider console open. The phone creates a maintenance key and verifies
+   a separate SSH login as `myclaw-admin`. Save the console password and age backup
+   identity securely outside the phone and VPS. The password grants console
+   administrator access. Keep both secrets out of the assistant.
+2. Sign in as `myclaw-admin` in the provider console. Run
+   `sudo /usr/local/sbin/myclaw-guided` and wait for **Recovery verified**.
+   Type `exit` to end the login session. Leave the console available.
+3. Confirm in the app only after successful recovery verification. If interrupted,
+   keep the recovery kit. Check access from the console and allow any rollback to
+   complete before trying again. An open console login can delay account removal.
+   Avoid deleting the profile, server state or data volumes to retry.
 
 The trial turns off root and password SSH, enables an nftables input filter allowing SSH on the chosen port, HTTP, HTTPS, loopback and network essentials, and checks SSH again from a new connection. Existing authorized keys of other users remain valid. This filter does not restrict outbound traffic or Docker forwarding. A systemd timer schedules recovery ten minutes after enrollment if the phone fails to confirm. It removes the managed configuration, not packages or an existing installation. Check access independently after a failure. Never depend on this timer as the sole recovery mechanism.
 

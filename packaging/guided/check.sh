@@ -75,7 +75,10 @@ if command -v docker >/dev/null; then
   endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || deny DOCKER
   [[ "$endpoint" = unix:///var/run/docker.sock ]] || deny DOCKER
   docker compose version >/dev/null 2>&1 || deny DOCKER
-  docker buildx version >/dev/null 2>&1 || deny DOCKER
+  # Protection on a previously installed host never builds an image.
+  if [[ "$mode" != resume || ${2:-} != protection ]]; then
+    docker buildx version >/dev/null 2>&1 || deny DOCKER
+  fi
   for bin in age curl ss pgrep; do command -v "$bin" >/dev/null || deny DOCKER; done
   names=$(docker ps -a --format '{{.Names}}' 2>/dev/null) || deny DOCKER
   if [[ -n "$names" ]]; then
