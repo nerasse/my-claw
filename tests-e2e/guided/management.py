@@ -1,4 +1,5 @@
 """Test the host state machine without modifying a host, user account, or service."""
+import json
 from pathlib import Path
 import re
 import shutil
@@ -32,18 +33,17 @@ class HostFormats(unittest.TestCase):
         self.assertRegex(m.run("age-keygen", "-y", data=secret + "\n"), "^age1[a-z0-9]{58}$")
 
 
-class Management(unittest.TestCase):
+class HostFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         for name in ("UNIT", "HOME", "KEYS", "STATE", "BACKUPS", "SSH", "SUDO", "GATE", "APT", "ROOT"):
             self.replace(name, self.root / name)
-        for path in (m.UNIT, m.STATE, m.ROOT):
+        for path in (m.UNIT, m.ROOT):
             path.mkdir()
         self.info = dict(owner="a" * 32, port=2222, key="ssh-rsa " + "A" * 512,
                          phase="pending", deadline=m.time.time() + 300, recipient="age1" + "a" * 58)
-        self.replace("manifest", Mock(return_value=dict(owner=self.info["owner"], host="vps.example", tag="1.0.0")))
         self.replace("system", Mock(return_value=True))
         self.replace("run", Mock(side_effect=lambda *a, **kw: a[:2] != ("nft", "list")))
         self.replace("private", Mock())
@@ -52,11 +52,6 @@ class Management(unittest.TestCase):
             stub = patch.object(m.os, "fchmod", create=True)
             stub.start()
             self.addCleanup(stub.stop)
-        files = m.plan(2222, self.info["key"])
-        for ext in (".service", ".timer"):
-            file = m.UNIT / (m.PENDING + ext)
-            m.create(file, files[file])
-        m.save(self.info)
 
     def replace(self, name, value):
         stub = patch.object(m, name, value)
@@ -65,6 +60,105 @@ class Management(unittest.TestCase):
 
     def act(self, name):
         return m.action(name, self.info)
+
+    def console(self):
+        session = f"Name={m.OWNER}\nRemote=no\nService=login"
+        with patch.dict(m.os.environ, SUDO_USER=m.OWNER), patch.object(m.os, "isatty", return_value=True), \
+                patch.object(m, "run", return_value=session):
+            self.assertIn("verified", self.act("console"))
+
+
+class Enrollment(HostFixture):
+    def setUp(self):
+        super().setUp()
+        self.replace("KEYS", m.HOME / ".ssh" / "authorized_keys")
+        self.server = dict(schema=1, phase="ready", port=18080, host="vps.example",
+                           owner=self.info["owner"], tag="1.0.0")
+        self.manifest = m.ROOT / "manifest"
+        self.manifest.write_text(json.dumps(self.server))
+        self.state = m.STATE / "state"
+        self.account = False
+        m.system.side_effect = lambda *a, **kw: a[-1] not in ("firewalld", "nftables")
+        m.run.side_effect = self.host_command
+
+    def host_command(self, cmd, *args, **kwargs):
+        if cmd == "getent":
+            return self.account
+        if cmd in ("useradd", "userdel"):
+            self.account = cmd == "useradd"
+        if cmd == "nft" and args[0] == "list":
+            return False
+        if cmd == "ssh-keygen":
+            return "3072 SHA256:fixture (RSA)"
+        if cmd == "age-keygen":
+            return self.info["recipient"] if args else "AGE-SECRET-KEY-1" + "X" * 58
+        if cmd == "bash":
+            self.assertEqual(args, (m.TOOLS / "run.sh", "status", self.server["host"]))
+        return True
+
+    def enroll(self):
+        with patch.object(m.shutil, "which", return_value=None), \
+                patch.object(m.pwd, "getpwnam", return_value=Mock(pw_uid=1001)):
+            return m.enroll(self.info["port"], self.info["key"])
+
+    def test_existing_install_enrolls_without_reinstall_or_pairing(self):
+        kit = self.enroll()
+        self.assertRegex(kit, r"^KIT1 [A-Za-z0-9_-]{32} AGE-SECRET-KEY-1[A-Z0-9]{58}$")
+        m.run.assert_any_call("bash", m.TOOLS / "run.sh", "status", self.server["host"], timeout=180)
+        self.info = json.loads(self.state.read_text())
+        self.assertEqual(self.info["owner"], self.server["owner"])
+        self.assertEqual(self.info["phase"], "pending")
+        for secret in kit.split()[1:]:
+            self.assertNotIn(secret, self.state.read_text())
+        self.assertEqual(self.act("probe"), "KEY-OK")
+        self.assertFalse(m.SSH.exists())
+        self.console()
+        self.assertEqual(self.act("secure"), "TRIAL")
+        self.assertEqual(self.act("confirm"), "PROTECTED")
+        self.assertEqual(json.loads(self.state.read_text())["phase"], "active")
+        self.assertEqual(json.loads(self.manifest.read_text()), self.server)
+        calls = m.run.call_count
+        confirmed = self.state.read_bytes()
+        with self.assertRaises(m.Refused):
+            self.enroll()
+        self.assertEqual(m.run.call_count, calls)
+        self.assertEqual(self.state.read_bytes(), confirmed)
+
+    def test_cancel_before_console_allows_a_clean_retry(self):
+        self.enroll()
+        self.info = json.loads(self.state.read_text())
+        self.act("probe")
+        with self.assertRaises(m.Refused):
+            self.enroll()
+        with self.assertRaises(m.Refused):
+            self.act("secure")
+        with patch.object(m.pwd, "getpwnam", return_value=Mock(pw_uid=1001)):
+            self.act("rollback")
+        for path in (m.STATE, m.HOME, m.SSH, m.GATE, m.SUDO, m.BACKUPS):
+            self.assertFalse(path.exists())
+        self.assertFalse(self.account)
+        self.assertTrue(self.enroll().startswith("KIT1 "))
+        self.assertEqual(json.loads(self.manifest.read_text()), self.server)
+
+    def test_incomplete_install_cannot_start_enrollment(self):
+        self.manifest.write_text(json.dumps(dict(self.server, phase="restoring")))
+        with self.assertRaises(m.Refused):
+            self.enroll()
+        self.assertFalse(self.account)
+        self.assertFalse(m.STATE.exists())
+        m.system.assert_not_called()
+
+
+class Management(HostFixture):
+    def setUp(self):
+        super().setUp()
+        self.replace("manifest", Mock(return_value=dict(owner=self.info["owner"], host="vps.example", tag="1.0.0")))
+        m.STATE.mkdir()
+        files = m.plan(2222, self.info["key"])
+        for ext in (".service", ".timer"):
+            file = m.UNIT / (m.PENDING + ext)
+            m.create(file, files[file])
+        m.save(self.info)
 
     def test_forced_key_and_privileges(self):
         files = m.plan(2222, self.info["key"])
@@ -108,12 +202,6 @@ class Management(unittest.TestCase):
         with self.assertRaises(m.Refused):
             self.act("secure")
         self.assertFalse(m.SSH.exists())
-
-    def console(self):
-        session = f"Name={m.OWNER}\nRemote=no\nService=login"
-        with patch.dict(m.os.environ, SUDO_USER=m.OWNER), patch.object(m.os, "isatty", return_value=True), \
-                patch.object(m, "run", return_value=session):
-            self.assertIn("verified", self.act("console"))
 
     def test_remote_or_unverified_terminal_cannot_approve_ssh_lockdown(self):
         self.act("probe")
