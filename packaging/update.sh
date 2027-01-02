@@ -332,6 +332,16 @@ check_space() {
   fi
 }
 
+# Older releases silently ignore the binding option. Refuse an incompatible
+# rollback before stopping anything, including when a timer found the release.
+check_listener_support() {
+  local config="${TARGET_HOME}/.my-claw/config.json"
+  if jq -e '.channels["my-claw-app"].loopbackOnly == true' "$config" >/dev/null 2>&1; then
+    grep -q 'loopbackOnly' "$1/src/channels/my-claw-app/adapter.ts" ||
+      die "release lacks loopbackOnly support, keeping the installed version"
+  fi
+}
+
 fetch_payload() {
   local version="$1" file="$2" stage_parent="$3"
   local tar_file url tarball_bytes need_tmp need_app required payload_version
@@ -388,6 +398,7 @@ fetch_payload() {
   done
   payload_version="$(jq -r .version "${EXTRACT_DIR}/package.json" 2>/dev/null || echo "")"
   [ "$payload_version" = "$version" ] || die "payload version '${payload_version}' does not match requested '${version}'"
+  check_listener_support "$EXTRACT_DIR"
 }
 
 RESOLVED_VERSION=""

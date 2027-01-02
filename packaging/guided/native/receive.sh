@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The reviewed Android client supplies exactly one binary payload on stdin.
+set -euo pipefail
+set +x
+umask 077
+host=$1 review=$2 digest=$3
+[[ "$host" =~ ^[a-z0-9][a-z0-9.-]{1,251}[a-z0-9]$ && "$review" =~ ^(ubuntu|debian)-(fresh|resume)-native$ &&
+   "$digest" =~ ^[0-9a-f]{64}$ && $EUID = 0 && ! -L /opt && $(stat -c '%u:%a' /opt) =~ ^0:7[05][05]$ ]] || exit 31
+exec 8</opt
+flock -n 8 || exit 31
+state=/opt/myclaw-native
+stage=$(mktemp -d /opt/.myclaw-upload-XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+cd "$stage"
+head -c 10000001 >payload.tar.gz
+[[ $(stat -c %s payload.tar.gz) -le 10000000 ]] || exit 32
+printf '%s  payload.tar.gz\n' "$digest" | sha256sum --status -c - || exit 32
+mkdir tree
+tar --no-same-owner -xzf payload.tar.gz -C tree || exit 32
+source tree/native/state.sh
+validate_review() {
+  result=$(bash tree/native/check.sh "$host")
+  read -r proto ok distro mode driver memory disk <<< "$result"
+  [[ "$proto $ok" = "EASY1 OK" && "$driver" = native && "$review" = "$distro-$mode-native" ]] || exit 31
+  # A paired owner must invite the next device. Stop before caching a new
+  # bundle or asking systemd to do any work, even with an older installed build.
+  if [[ "$mode" == resume ]]; then check_resume; fi
+  bash tree/native/https.sh plan "$host" >/dev/null || exit 39
+}
+validate_review
+if [[ ! -f "$state/ready" ]]; then
+  # First boot may install packages, create users or take ports after the probe.
+  python3 -I -B tree/native/cloud-init.py
+  validate_review
+fi
+if [[ "$mode" == fresh ]]; then
+  mkdir identity
+  printf 'native-v1 %s %s\n' "$host" "$distro" >identity/identity
+  mv -T identity "$state"
+fi
+release="$state/build-$digest"
+if [[ -e "$release" || -L "$release" ]]; then
+  [[ ! -L "$release" && -d "$release" && $(stat -c '%u:%a' "$release") == 0:700 ]] || exit 32
+  diff -qr --no-dereference tree "$release" >/dev/null || exit 32
+else
+  mv -T tree "$release"
+fi
+# A network failure must not tear down the install or delete the unit's input.
+cd "$release"
+systemd-run --quiet --collect --wait --unit=myclaw-native-deploy \
+  --property=RuntimeMaxSec=2400 --property=UMask=0077 \
+  /usr/bin/env -i HOME=/root PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+  /bin/bash "$release/native/run.sh" apply "$host" --yes </dev/null >/dev/null
+# Only SSH sees the invitation. It never crosses the systemd journal.
+bash native/run.sh pair "$host"

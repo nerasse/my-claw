@@ -68,6 +68,15 @@ describe("the adapter", () => {
     await adapter.stop();
   });
 
+  test("a local reverse proxy can keep the channel off public interfaces", async () => {
+    await adapter.stop();
+    adapter = new MyClawAppAdapter({ ...config(), loopbackOnly: true },
+      { flushDrafts: async () => {}, listQuotaWaits: async () => [] } as never);
+    await adapter.start();
+    expect(adapter["server"]?.hostname).toBe("127.0.0.1");
+    expect((await fetch(`http://127.0.0.1:${adapter.port}/health`)).status).toBe(401);
+  });
+
   test("reads the credential from headers; a wrong token or a disabled device is refused", async () => {
     expect((await fetch(`${base}/health`, { headers })).status).toBe(200);
     expect((await fetch(`${base}/health`, { headers: { ...headers, Authorization: "Bearer nope" } })).status).toBe(401);
