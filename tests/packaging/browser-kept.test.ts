@@ -46,6 +46,21 @@ describe("an update or a restart leaves the browser running", () => {
   });
 });
 
+test("native and Compose keep WebGL while using software compositing on Xvfb", async () => {
+  const native = (await read("packaging/units/my-claw-chromium.service")).split("\n").find((l) => l.startsWith("ExecStart="))!;
+  const entrypoint = await read("packaging/compose/browser-entrypoint.sh");
+  const compose = entrypoint.replace(/\\\r?\n/g, " ").split("\n").find((l) => l.startsWith("chromium "))!;
+  for (const command of [native, compose]) {
+    const args = command.split(/\s+/);
+    expect(args).toContain("--disable-gpu-compositing");
+    expect(args).toContain("--use-gl=angle");
+    expect(args).toContain("--use-angle=swiftshader");
+    expect(args).not.toContain("--disable-gpu");
+    expect(args).toContain("--restore-last-session");
+  }
+  expect(native).not.toContain("--no-sandbox");
+});
+
 describe("a browser that does go down comes back with its tabs", () => {
   test("the unit names the profile it always used and restores the last session", async () => {
     const unit = await read("packaging/units/my-claw-chromium.service");

@@ -21,6 +21,7 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E: a frozen tab", () => {
   let sidecar: ReturnType<typeof Bun.spawn> | undefined;
   let server: ReturnType<typeof Bun.serve>;
   let base: string;
+  const freezing = new Set<string>();
 
   async function startSidecar(): Promise<void> {
     sidecar = Bun.spawn({
@@ -39,8 +40,17 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E: a frozen tab", () => {
   /** A tab that loads, then locks its renderer in a loop for good. */
   async function frozenTab(client: BrowserClient): Promise<string> {
     const { pageId } = await client.navigate(`${base}/freeze`, { newTab: true });
-    await Bun.sleep(700);
-    return pageId;
+    // On a software renderer the first snapshot can take longer than the old 300 ms timer.
+    // Only freeze after navigate has returned the tab we need to exercise and eventually close.
+    await client.evaluate(pageId, `setTimeout(() => {
+      navigator.sendBeacon('/freezing/${encodeURIComponent(pageId)}');
+      for (;;) {}
+    }, 0)`);
+    for (let i = 0; i < 100; i++) {
+      if (freezing.delete(pageId)) return pageId;
+      await Bun.sleep(50);
+    }
+    throw new Error("the fixture did not enter the loop");
   }
 
   async function timed<T>(work: Promise<T>): Promise<{ value: T; ms: number }> {
@@ -62,7 +72,11 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E: a frozen tab", () => {
     server = Bun.serve({
       port: 0,
       routes: {
-        "/freeze": html(`<head><title>frozen</title></head><body>soon frozen<script>setTimeout(()=>{for(;;){}},300)</script></body>`),
+        "/freeze": html(`<head><title>frozen</title></head><body>soon frozen</body>`),
+        "/freezing/:pageId": (req) => {
+          freezing.add(req.params.pageId);
+          return new Response(null, { status: 204 });
+        },
         "/freeze-now": html(`<head><title>frozen at birth</title></head><body><script>for(;;){}</script></body>`),
         "/healthy": html(`<head><title>healthy</title></head><body><button id="b" style="width:150px;height:30px" onclick="this.textContent='clicked'">Go</button></body>`),
         // noopener: a popup that shares its opener's renderer freezes the opener with it (measured),

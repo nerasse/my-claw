@@ -5,6 +5,7 @@
 
 import { test, describe, beforeAll, afterAll } from "bun:test";
 import assert from "node:assert";
+import { readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { BrowserClient } from "../../src/browser/client.ts";
 
@@ -276,9 +277,41 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E", () => {
     const attachment = await client.screenshot(result.pageId);
     assert.strictEqual(attachment.type, "image");
     assert.strictEqual(attachment.mimeType, "image/png");
-    const { stat } = await import("node:fs/promises");
     const s = await stat(attachment.path);
     assert.ok(s.size > 0);
+  });
+
+  test("WebGL and WebGL2 pixels reach the screenshot the agent sees", async () => {
+    const { pageId } = await client.navigate(`${baseUrl}/button`);
+    await client.evaluate(pageId, `
+      document.body.replaceChildren();
+      document.body.style = 'display:flex;margin:0';
+      for (const [i, api] of ['webgl', 'webgl2'].entries()) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 96;
+        document.body.append(canvas);
+        const gl = canvas.getContext(api, { preserveDrawingBuffer: true });
+        if (!gl) throw new Error(api + ' unavailable');
+        gl.clearColor(1 - i, i, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+    `);
+    // A working context still leaves a blank image if the compositor drops its surface.
+    const { path } = await client.screenshot(pageId);
+    try {
+      const png = await readFile(path, "base64");
+      const pixels = await client.evaluate(pageId, `
+        const image = new Image();
+        image.src = 'data:image/png;base64,${png}';
+        await image.decode();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(image, 0, 0, innerWidth, innerHeight);
+        return [48, 144].map(x => [...ctx.getImageData(x, 48, 1, 1).data]);
+      `);
+      assert.deepStrictEqual(JSON.parse(pixels.value), [[255, 0, 0, 255], [0, 255, 0, 255]]);
+    } finally {
+      await unlink(path);
+    }
   });
 
   test("custom combobox options are reachable by ref (role=option)", async () => {
@@ -406,7 +439,6 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E", () => {
     assert.strictEqual(saved.filename, "hello.txt");
     assert.strictEqual(saved.kind, "unknown");
     assert.strictEqual(saved.bytes, 5);
-    const { readFile } = await import("node:fs/promises");
     assert.strictEqual(await readFile(saved.path, "utf8"), "hello");
   });
 
@@ -427,7 +459,6 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E", () => {
     await client.closeTab(result.pageId).catch(() => undefined);
     const saved = await client.claimDownload({ windowId: await windowOf(result.pageId).catch(() => undefined), dir, waitMs: 5000 });
     assert.strictEqual(saved.filename, "hello.txt");
-    const { readFile } = await import("node:fs/promises");
     assert.strictEqual(await readFile(saved.path, "utf8"), "hello");
   });
 
@@ -504,7 +535,6 @@ describe.skipIf(!E2E_ENABLED)("Browser E2E", () => {
     const path = "/tmp/my-claw-e2e-page.pdf";
     const result = await client.navigate(`${baseUrl}/button`);
     await client.pdf(result.pageId, path);
-    const { readFile } = await import("node:fs/promises");
     const head = (await readFile(path)).subarray(0, 5).toString("latin1");
     assert.strictEqual(head, "%PDF-", "the file must actually be a PDF");
   });

@@ -13,18 +13,28 @@ const git = (...args) => execFileSync('git', [
   '--no-optional-locks', '-c', 'core.autocrlf=false', '-c', 'tar.umask=0022', ...args,
 ], { cwd: root, windowsHide: true, maxBuffer: 64_000_000 });
 
-const sources = [
+const common = [
   'LICENSE', 'package.json', 'bun.lock', 'tsconfig.json', 'src', 'docs/prompt', 'sidecar',
   'scripts/apply-dependency-patches.cjs', 'scripts/dependency-patches.json',
-  'packaging/compose/my-claw.Dockerfile', 'packaging/compose/my-claw-entrypoint.sh',
-  'packaging/compose/myclaw', 'packaging/compose/browser.Dockerfile', 'packaging/compose/browser-entrypoint.sh',
   'packaging/config.json', 'packaging/.env.example', 'packaging/chromium-prestart.sh',
   'packaging/web-bundle.sh', 'packaging/release-source.sh',
+];
+const sources = [
+  ...common,
+  'packaging/compose/my-claw.Dockerfile', 'packaging/compose/my-claw-entrypoint.sh',
+  'packaging/compose/myclaw', 'packaging/compose/browser.Dockerfile', 'packaging/compose/browser-entrypoint.sh',
+];
+const nativeSources = [
+  ...common, 'scripts/myclaw.sh', 'packaging/units', 'packaging/templates', 'packaging/install.sh',
+  'packaging/update.sh', 'packaging/uninstall.sh', 'packaging/auto-update.sh', 'packaging/myclaw-stub.sh',
+  'packaging/whisper-server.py', 'packaging/install-node.sh', 'packaging/install-node.ps1',
 ];
 
 const tools = [
   'check.sh', 'receive.sh', 'run.sh', 'images.sh', 'install.sh', 'install.py', 'stack.py', 'transfer.py', 'manage.py',
   'https.sh', 'https/renew.sh', 'https/proxy.sh', 'https/nginx.conf',
+  'native/receive.sh', 'native/run.sh', 'native/https.sh',
+  'native/apt.sh', 'native/cloud-init.py', 'native/state.sh',
 ];
 
 // These fixed regular files need neither filesystem metadata nor a temporary
@@ -32,7 +42,7 @@ const tools = [
 function tar(files) {
   const blocks = [];
   for (const [name, bytes] of files) {
-    if (!/^(?:https\/)?[a-zA-Z0-9][a-zA-Z0-9.-]{0,80}$/.test(name)) throw Error('Unexpected package path');
+    if (!/^(?:(?:https|native)\/)?[a-zA-Z0-9][a-zA-Z0-9.-]{0,80}$/.test(name)) throw Error('Unexpected package path');
     const header = Buffer.alloc(512);
     const data = Buffer.from(bytes);
     header.write(name);
@@ -54,13 +64,14 @@ function tar(files) {
 export function pack() {
   const tree = git('rev-parse', 'HEAD^{tree}').toString().trim();
   if (!/^[a-f0-9]{40,64}$/.test(tree)) throw Error('No source tree');
-  git('diff', '--quiet', tree, '--', ...sources);
+  git('diff', '--quiet', tree, '--', ...new Set([...sources, ...nativeSources]));
   const version = JSON.parse(git('show', tree + ':package.json').toString()).version;
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Unexpected package version');
 
   // A tree object with fixed timestamps has no Git commit header. Shallow
   // clones and documentation-only commits produce the same image identity.
-  const context = git('archive', '--format=tar', '--mtime=1970-01-01T00:00:00Z', tree, '--', ...sources);
+  const archive = paths => git('archive', '--format=tar', '--mtime=1970-01-01T00:00:00Z', tree, '--', ...paths);
+  const context = archive(sources);
   const compressed = gzipSync(context, { level: 9 });
   const files = new Map();
   for (const name of tools) {
@@ -75,6 +86,9 @@ export function pack() {
     files.set(name, script);
   }
   files.set('version', version + '\n');
+  // Both probes run from stdin before any other file has been transferred.
+  files.set('native/check.sh', '#!/usr/bin/env bash\nset -- "$1" native "${2:-}"\n' + files.get('check.sh'));
+  files.set('native.tar.gz', gzipSync(archive(nativeSources), { level: 9 }));
   files.set('revision', sha256(context) + '\n');
   files.set('server.tar.gz', compressed);
   files.set('sources.sha256', sha256(compressed) + '  server.tar.gz\n');
