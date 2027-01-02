@@ -596,6 +596,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
     });
     this.server = Bun.serve({
       port: this.config.port ?? 8080,
+      ...(this.config.loopbackOnly ? { hostname: "127.0.0.1" } : {}),
       fetch: (req, server) => this.handleFetch(req, server),
       websocket: {
         open: (ws) => this.handleOpen(ws),
@@ -628,7 +629,7 @@ export class MyClawAppAdapter implements ChannelAdapter {
     await this.startQuotaRetries();
     // Plain HTTP on every interface, with no reverse proxy declared: device tokens and the web
     // cookie cross the network unencrypted. Said once per boot, where an owner looks.
-    if ((this.config.web?.trustedProxies ?? []).length === 0) {
+    if (!this.config.loopbackOnly && (this.config.web?.trustedProxies ?? []).length === 0) {
       await myClawAppLog("warn", "serving plain HTTP on all interfaces: put it behind HTTPS (a reverse proxy, then web.trustedProxies) or reach it over a VPN -- docs/setup-guide.md 7.3", { port: this.server.port });
     }
   }
