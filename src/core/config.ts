@@ -9,6 +9,8 @@ export interface MyClawAppChannelConfig {
   enabled?: boolean;
   /** Port the WSS server binds. Defaults to 8080. Reboot-only: the socket is created at start. */
   port?: number;
+  /** Bind only 127.0.0.1 behind a local HTTPS proxy. Takes effect at startup. */
+  loopbackOnly?: boolean;
   /** Paired devices: deviceId -> credentials. `token` is the shared secret the device presents. */
   devices?: Record<
     string,

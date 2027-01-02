@@ -19,8 +19,13 @@ PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 APP_DIR="/opt/my-claw"
 
 TARGET_USER=""
+GUIDED_SOURCE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --guided-source)
+      GUIDED_SOURCE=1
+      shift
+      ;;
     --user)
       shift
       TARGET_USER="${1:-}"
@@ -28,7 +33,7 @@ while [ $# -gt 0 ]; do
       ;;
     *)
       echo "Unknown option: $1"
-      echo "Usage: sudo ./install.sh [--user <username>]"
+      echo "Usage: sudo ./install.sh [--user <username>] [--guided-source]"
       exit 1
       ;;
   esac
@@ -132,22 +137,12 @@ if [ -z "$NODE_BIN" ] || ! node_ok "$NODE_BIN"; then
   NODE_BIN="/usr/local/bin/node"
 fi
 
-# Chromium: the package where there is one; otherwise Chrome for Testing, at the revision the
-# sidecar's playwright-core was built against, with the libraries it needs.
-if ! command -v chromium >/dev/null 2>&1; then
-  echo "No Chromium package here: installing Chrome for Testing in ${CFT_DIR}..."
-  PLAYWRIGHT_BROWSERS_PATH="$CFT_DIR" "$NODE_BIN" "${PROJECT_DIR}/node_modules/playwright-core/cli.js" install --with-deps chromium
-  chrome="$(ls -1d "${CFT_DIR}"/chromium-[0-9]*/chrome-linux*/chrome 2>/dev/null | sort -V | tail -1)"
-  [ -n "$chrome" ] || { echo "Error: Chrome for Testing did not install"; exit 1; }
-  ln -sfn "$chrome" /usr/bin/chromium
-fi
-
 as_user() {
   runuser -u "$TARGET_USER" -- env "HOME=${TARGET_HOME}" "$@"
 }
 
 # Bun, the server's runtime, in the service user's home (where update.sh looks for it).
-if ! command -v bun >/dev/null 2>&1 && [ ! -x "${TARGET_HOME}/.bun/bin/bun" ]; then
+if [ "$GUIDED_SOURCE" = 1 ] || { ! command -v bun >/dev/null 2>&1 && [ ! -x "${TARGET_HOME}/.bun/bin/bun" ]; }; then
   echo "Installing Bun ${BUN_VERSION} for ${TARGET_USER}..."
   # The release zip, checksum verified, rather than a piped install script.
   bun_build="bun-linux-x64"
@@ -160,9 +155,28 @@ if ! command -v bun >/dev/null 2>&1 && [ ! -x "${TARGET_HOME}/.bun/bin/bun" ]; t
   curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${bun_build}.zip" -o "${bun_tmp}/bun.zip"
   echo "${bun_sha}  ${bun_tmp}/bun.zip" | sha256sum -c --quiet
   unzip -q "${bun_tmp}/bun.zip" -d "$bun_tmp"
+  if [ "$GUIDED_SOURCE" = 1 ]; then
+    # The signed phone payload omits node_modules. Only use the verified Bun
+    # binary and our reviewed patcher in the private, root-owned release tree.
+    (
+      cd "$PROJECT_DIR"
+      BUN_INSTALL_CACHE_DIR="$bun_tmp/cache" "${bun_tmp}/${bun_build}/bun" install --frozen-lockfile --production --ignore-scripts
+      "$NODE_BIN" scripts/apply-dependency-patches.cjs
+    )
+  fi
   install -d -o "$TARGET_USER" -g "$TARGET_USER" "${TARGET_HOME}/.bun" "${TARGET_HOME}/.bun/bin"
   install -m 755 -o "$TARGET_USER" -g "$TARGET_USER" "${bun_tmp}/${bun_build}/bun" "${TARGET_HOME}/.bun/bin/bun"
   rm -rf "$bun_tmp"
+fi
+
+# Chromium: the package where there is one; otherwise Chrome for Testing, at the revision the
+# sidecar's playwright-core was built against, with the libraries it needs.
+if ! command -v chromium >/dev/null 2>&1; then
+  echo "No Chromium package here: installing Chrome for Testing in ${CFT_DIR}..."
+  PLAYWRIGHT_BROWSERS_PATH="$CFT_DIR" "$NODE_BIN" "${PROJECT_DIR}/node_modules/playwright-core/cli.js" install --with-deps chromium
+  chrome="$(ls -1d "${CFT_DIR}"/chromium-[0-9]*/chrome-linux*/chrome 2>/dev/null | sort -V | tail -1)"
+  [ -n "$chrome" ] || { echo "Error: Chrome for Testing did not install"; exit 1; }
+  ln -sfn "$chrome" /usr/bin/chromium
 fi
 
 # ---------------------------------------------------------------------------
@@ -230,7 +244,7 @@ chown -R "${TARGET_USER}:${TARGET_USER}" "$APP_DIR"
 
 # The one file outside the user's ownership: a stub that forwards to the tree, dropping root
 # to the service user first.
-install -m 755 -o root -g root "${APP_DIR}/current/packaging/myclaw-stub.sh" /usr/local/bin/myclaw
+install -m 755 -o root -g root "${SCRIPT_DIR}/myclaw-stub.sh" /usr/local/bin/myclaw
 
 # A hand-rolled login-session browser stack (~/.config/systemd/user/{xvfb,x11vnc,novnc,
 # chromium-cdp}.service) squats :99, :5900 and :6080 and starves the units.
@@ -255,6 +269,10 @@ if [ ! -S "/run/user/${TARGET_UID}/bus" ]; then
   echo "Error: no session bus at /run/user/${TARGET_UID}/bus. Is dbus-user-session installed and systemd-logind running?"
   exit 1
 fi
+
+# The phone records a recovery checkpoint before activation and requests
+# its first ticket only after the reverse proxy has passed its health check.
+if [ "$GUIDED_SOURCE" = 1 ]; then exit 0; fi
 
 echo ""
 echo "Activating as ${TARGET_USER}..."
